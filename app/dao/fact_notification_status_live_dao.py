@@ -15,9 +15,9 @@ from app.utils import midnight_n_days_ago, retryable_query
 
 class NotificationStatusLiveDimensions(TypedDict):
     bst_date: date
-    service_id: UUID
-    template_id: UUID
-    job_id: UUID
+    service_id: UUID | str
+    template_id: UUID | str
+    job_id: UUID | str
     key_type: str
     notification_type: str
     notification_status: str
