@@ -569,7 +569,7 @@ def _create_db_objects(
         "NOTIFY_API_URL": current_app.config["API_HOST_NAME"],
         "API_KEY": f"{function_tests_test_key_name}-{service.id}-{api_key_test_key.secret}",
         "API_SENDING_KEY": f"{function_tests_live_key_name}-{service.id}-{api_key_live_key.secret}",
-        "INBOUND_SMS_QUERY_KEY": f"{function_tests_test_key_name}-{service.id}-{api_key_test_key.secret}",
+        "INBOUND_SMS_QUERY_KEY": f"{function_tests_live_key_name}-{service.id}-{api_key_live_key.secret}",
     }
 
     performance_env_var_dict = {
