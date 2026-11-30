@@ -1,11 +1,14 @@
 import logging
 import os
 import signal
+from collections.abc import Iterator, Set
+from itertools import chain
 from logging.config import dictConfig as logging_dictConfig
+from select import select
 from sys import exit
-from time import sleep
 from typing import Final
 
+from flask import Flask
 from notifications_utils.semconv import set_service_instance_id
 from opentelemetry.instrumentation import auto_instrumentation
 
@@ -17,20 +20,48 @@ from app.dao.notifications_wal_changes_dao import (
 )
 from app.notify_api_flask_app import NotifyApiFlaskApp
 
-terminating_signals = frozenset((signal.SIGINT, signal.SIGTERM))
-
-
 logger = logging.getLogger("db_streamer")
 
 
+# this sequence determines how many seconds we will sleep as we decide whether our loop should be tighter
+# or looser. a tight loop (when we know we almost certainly have a backlog of changes to continue
+# processing) will sleep for `BACKOFF_SEQUENCE[0]` seconds, and a very loose loop that hasn't seen
+# changes for a while will be sleeping for the maximum (`BACKOFF_SEQUENCE[-1]` seconds) every iteration.
+BACKOFF_SEQUENCE: Final[tuple[float, ...]] = (0,) + ((1,) * 10) + ((5,) * 20) + ((10,) * 20) + (20,)
+
+TERMINATING_SIGNALS: Final[Set[signal.Signals]] = frozenset((signal.SIGINT, signal.SIGTERM))
 TOPLEVEL_EXCEPTION_LIMIT: Final[int] = 20
-toplevel_exception_count: int = 0
 
 
-def db_streamer_loop(app) -> None:
-    global toplevel_exception_count
+def _read_fd_until_blocks(fd: int, read_size: int) -> Iterator[bytes]:
+    # it's unlikely that something will send us so many signals that multiple read calls
+    # are actually necessary but it's not impossible
+    while True:
+        try:
+            yield os.read(fd, read_size)
+        except BlockingIOError:
+            return
 
-    while (pending := signal.sigpending()).isdisjoint(terminating_signals):
+
+def _interruptible_sleep(signal_read_fd: int, timeout: float) -> Set[signal.Signals]:
+    readable, *_ = select((signal_read_fd,), (), (), timeout)
+    if readable:
+        received_signals = {signal.Signals(n) for n in chain.from_iterable(_read_fd_until_blocks(readable[0], 1024))}
+
+        return received_signals & TERMINATING_SIGNALS
+    else:
+        return frozenset({})
+
+
+def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
+    toplevel_exception_count: int = 0
+    backoff_index: int = 0
+
+    while not (
+        received_signals := _interruptible_sleep(
+            signal_read_fd, BACKOFF_SEQUENCE[min(len(BACKOFF_SEQUENCE) - 1, backoff_index)]
+        )
+    ):
         try:
             # note use of an explicit Connection here. we don't need the features of an ORM session and
             # we *must* perform our actions using a single underlying db session. this connection won't
@@ -42,14 +73,27 @@ def db_streamer_loop(app) -> None:
                         upto_nchanges=REPLICATION_SLOT_UPTO_NCHANGES,
                     )
                 except LockNotAcquired:
-                    # back off, we'd prefer whatever else has the lock to be able to immediately
-                    # re-acquire it and perform another iteration if it wants to
-                    sleep(1)
+                    logger.debug("Couldn't acquire advisory lock")
+                    # reset to the shortest sleep - we'd prefer whatever else has the lock to be able to immediately
+                    # re-acquire it and perform another iteration if it wants to, but we want to be ready to step in
+                    # quickly if necessary
+                    backoff_index = 1
                     continue
 
-                if result.raw_change_rows < REPLICATION_SLOT_UPTO_NCHANGES:
-                    # we exhausted the changes, loosen the loop
-                    sleep(1)
+                if not result.raw_change_rows:
+                    # we exhausted the changes - loosen the loop for reduced load and log volume on an idle
+                    # environment.
+
+                    # increment backoff_index but not past the end of BACKOFF_SEQUENCE
+                    backoff_index = min(len(BACKOFF_SEQUENCE) - 1, backoff_index + 1)
+                elif result.raw_change_rows < REPLICATION_SLOT_UPTO_NCHANGES:
+                    # reset to the shortest sleep to avoid an unnecessarily tight loop and allow
+                    # enough changes to accumulate to make our batches efficient
+                    backoff_index = 1
+                else:
+                    # there are almost certainly more changes already waiting for us - reset
+                    # to zero sleep.
+                    backoff_index = 0
         except Exception as e:
             toplevel_exception_count += 1
             if toplevel_exception_count >= TOPLEVEL_EXCEPTION_LIMIT:
@@ -60,18 +104,28 @@ def db_streamer_loop(app) -> None:
                 )
                 exit(49)  # arbitrary number unlikely to collide with anything else
             else:
-                logger.exception(
-                    "Caught exception %s", repr(e), extra={"toplevel_exception_count": toplevel_exception_count}
-                )
-                sleep(1)
+                logger.exception("Caught exception %r", e, extra={"toplevel_exception_count": toplevel_exception_count})
+                # increment backoff_index but not past the end of BACKOFF_SEQUENCE. possibly the issue is external
+                # and we need to give it a chance to resolve itself. it's likely we'll hit TOPLEVEL_EXCEPTION_LIMIT
+                # before backoff_index gets very high anyway
+                backoff_index = min(len(BACKOFF_SEQUENCE) - 1, backoff_index + 1)
     else:
-        logger.warning("Received terminating signal(s): %s", ", ".join(s.name for s in (pending & terminating_signals)))
+        logger.info("Received terminating signal(s): %s", ", ".join(s.name for s in received_signals))
 
 
 if __name__ == "__main__":
-    # block these signals - instead we will periodically check for them with sigpending().
-    # this must be set up *before* we do anything that will spawn a background thread (e.g. otel)
-    signal.pthread_sigmask(signal.SIG_BLOCK, terminating_signals)
+    # set up signal handling to write TERMINATING_SIGNALS events to a file descriptor using set_wakeup_fd instead
+    # of actually interrupting us while we're processing. we can pick up the signal "synchronously" when we have
+    # finished the iteration and gracefully exit the loop.
+    signal_read_fd, signal_write_fd = os.pipe()
+    os.set_blocking(signal_read_fd, False)
+    os.set_blocking(signal_write_fd, False)
+
+    for s in TERMINATING_SIGNALS:
+        # set_wakeup_fd will only operate for signals we've set a handler for, so install a dummy handler
+        signal.signal(s, lambda n, f: None)
+
+    signal.set_wakeup_fd(signal_write_fd)
 
     if os.environ.get("OTEL_SERVICE_NAME") is not None:
         set_service_instance_id()
@@ -107,4 +161,4 @@ if __name__ == "__main__":
     )
     logger.info("Logging configured")
 
-    db_streamer_loop(application)
+    db_streamer_loop(application, signal_read_fd)
