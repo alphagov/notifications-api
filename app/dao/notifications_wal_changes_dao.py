@@ -11,6 +11,7 @@ from flask import current_app
 from notifications_utils.json import StrictJsonType
 from notifications_utils.timezones import convert_utc_to_bst
 from sqlalchemy import text  # type: ignore[reportMissingImports]
+from sqlalchemy.engine import Connection
 
 from app import db
 from app.dao.fact_notification_status_live_dao import (
@@ -120,6 +121,7 @@ class LockNotAcquired(RuntimeError):
 
 def dao_process_notifications_replication_slot_changes(
     *,
+    connection: Connection | None = None,
     slot_name: str = REPLICATION_SLOT_NAME,
     upto_nchanges: int = REPLICATION_SLOT_UPTO_NCHANGES,
     advisory_lock_id: int = REPLICATION_ADVISORY_LOCK_ID,
@@ -127,12 +129,19 @@ def dao_process_notifications_replication_slot_changes(
     update_table_names: Set[TableName] = REPLICATION_SLOT_UPDATE_TABLE_NAMES,
     key_types: Container[str] = REPLICATION_SLOT_KEY_TYPES,
 ) -> ProcessNotificationsReplicationSlotChangesResult:
+    if connection is None:
+        # we need to use an explicit Connection, *not* an ORM session because the latter will
+        # check its connection back in to the pool after a session.commit(). we *must* retain
+        # the same underlying db connection across transactions because we're using session
+        # level advisory locks
+        connection = db.session.connection()
+
     start_time = perf_counter()
     lock_acquired = False
     extra: dict[str, StrictJsonType]
 
     try:
-        lock_acquired = _try_advisory_lock(advisory_lock_id)
+        lock_acquired = _try_advisory_lock(connection, advisory_lock_id)
 
         if not lock_acquired:
             raise LockNotAcquired(f"Couldn't claim advisory lock {advisory_lock_id!r}")
@@ -142,6 +151,7 @@ def dao_process_notifications_replication_slot_changes(
         # because we may receive trailing WAL rows for other tables in the same logical slot.
         change_counter_result = _build_change_counter(
             _get_raw_replication_change_rows(
+                connection,
                 slot_name=slot_name,
                 upto_nchanges=upto_nchanges,
                 table_names=insert_table_names | update_table_names,
@@ -164,7 +174,9 @@ def dao_process_notifications_replication_slot_changes(
                 )
 
             # Process the fetched replication slot changes to update service statistics.
-            applied_upserts = _upsert_notification_status_live_count(change_counter_result.change_counter)
+            applied_upserts = _upsert_notification_status_live_count(connection, change_counter_result.change_counter)
+
+            connection.commit()
 
         if change_counter_result.advanceable_lsn:
             # Advance the replication slot to the last processed SQL LSN
@@ -178,7 +190,7 @@ def dao_process_notifications_replication_slot_changes(
                 extra,
                 extra=extra,
             )
-            _advance_replication_slot(change_counter_result.advanceable_lsn, slot_name=slot_name)
+            _advance_replication_slot(connection, change_counter_result.advanceable_lsn, slot_name=slot_name)
 
         extra = {
             "slot_name": slot_name,
@@ -213,30 +225,37 @@ def dao_process_notifications_replication_slot_changes(
         )
     except Exception:
         # Ensure a failed statement does not poison the session for cleanup queries.
-        db.session.rollback()
+        connection.rollback()
         raise
 
     finally:
         if lock_acquired:
-            _advisory_unlock(advisory_lock_id)
+            _advisory_unlock(connection, advisory_lock_id)
 
 
-def _try_advisory_lock(lock_id: int) -> bool:
-    sql = text("SELECT pg_try_advisory_lock(:lock_id)")
-    return bool(db.session.execute(sql, {"lock_id": lock_id}).scalar())
+def _try_advisory_lock(connection: Connection, lock_id: int) -> bool:
+    return bool(connection.execute(text("SELECT pg_try_advisory_lock(:lock_id)"), {"lock_id": lock_id}).scalar())
 
 
-def _advisory_unlock(lock_id: int) -> None:
-    db.session.execute(text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id})
+def _advisory_unlock(connection: Connection, lock_id: int) -> bool:
+    res = bool(connection.execute(text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id}).scalar())
+    if not res:
+        current_app.logger.warning(
+            "Attempted to unlock advisory lock %r which we weren't holding",
+            lock_id,
+            extra={"lock_id": lock_id},
+        )
+    return res
 
 
 def _get_raw_replication_change_rows(
+    connection: Connection,
     *,
     slot_name: str,
     upto_nchanges: int,
     table_names: Collection[TableName] = REPLICATION_SLOT_INSERT_TABLE_NAMES | REPLICATION_SLOT_UPDATE_TABLE_NAMES,
 ) -> Iterable[tuple[str | None, str | None]]:
-    return db.session.execute(
+    return connection.execute(
         text(
             """
             SELECT lsn, data
@@ -357,7 +376,7 @@ def _build_change_counter(
     )
 
 
-def _upsert_notification_status_live_count(counter: Counter[FullDimensions]) -> int:
+def _upsert_notification_status_live_count(connection: Connection, counter: Counter[FullDimensions]) -> int:
     count_changes: list[NotificationStatusLiveDimensions] = []
 
     for dimensions_key, change_count in counter.items():
@@ -378,13 +397,13 @@ def _upsert_notification_status_live_count(counter: Counter[FullDimensions]) -> 
         )
 
     if count_changes:
-        upsert_notification_status_live_counts(count_changes)
+        upsert_notification_status_live_counts(count_changes, connection=connection)
 
     return len(count_changes)
 
 
-def _advance_replication_slot(lsn: str, *, slot_name: str) -> None:
-    db.session.execute(
+def _advance_replication_slot(connection: Connection, lsn: str, *, slot_name: str) -> None:
+    connection.execute(
         text("SELECT pg_replication_slot_advance(:slot_name, :lsn)"),
         {"slot_name": slot_name, "lsn": lsn},
     )

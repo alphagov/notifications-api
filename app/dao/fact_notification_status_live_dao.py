@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import Row, func
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, scoped_session
 
 from app import db
@@ -24,7 +25,16 @@ class NotificationStatusLiveDimensions(TypedDict):
     notification_count: int
 
 
-def upsert_notification_status_live_counts(count_changes: list[NotificationStatusLiveDimensions]) -> None:
+def upsert_notification_status_live_counts(
+    count_changes: list[NotificationStatusLiveDimensions],
+    *,
+    # a *connection* not an ORM session because this is used from db_streamer which *must* be able to
+    # dictate exactly which underlying db-level connection these actions are made using.
+    connection: Connection | None = None,
+) -> None:
+    if connection is None:
+        connection = db.session.connection()
+
     changes = [dimensions for dimensions in count_changes if dimensions["notification_count"] != 0]
 
     if not changes:
@@ -39,8 +49,7 @@ def upsert_notification_status_live_counts(count_changes: list[NotificationStatu
         },
     )
 
-    db.session.execute(stmt)
-    db.session.commit()
+    connection.execute(stmt)
 
 
 def fetch_notification_status_live_for_service_for_today_and_7_previous_days(
