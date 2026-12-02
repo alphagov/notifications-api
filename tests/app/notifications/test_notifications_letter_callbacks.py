@@ -321,7 +321,19 @@ def test_dvla_dispatched_callback_extract_properties_from_request(mock_dvla_call
 
 @pytest.mark.parametrize("postage", ["1ST", "2ND", "INTERNATIONAL"])
 @pytest.mark.parametrize(
-    "mailing_product", ["UNCODED", "MM UNSORTED", "UNSORTED", "MM", "INT EU", "INT ROW", "UNSORTEDE", "MM ECONOMY"]
+    "mailing_product",
+    [
+        "UNCODED",
+        "MM UNSORTED",
+        "UNSORTED",
+        "MM",
+        "INT EU",
+        "INT ROW",
+        "SMALL UKM INT EU",
+        "SMALL UKM INT ROW",
+        "UNSORTEDE",
+        "MM ECONOMY",
+    ],
 )
 def test__get_cost_threshold(mailing_product, postage):
     if (mailing_product == "MM" or mailing_product == "MM ECONOMY") and postage == "2ND":
