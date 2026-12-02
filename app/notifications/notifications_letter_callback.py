@@ -60,6 +60,8 @@ dvla_letter_callback_schema = {
                                             "MM",
                                             "INT EU",
                                             "INT ROW",
+                                            "SMALL UKM INT EU",
+                                            "SMALL UKM INT ROW",
                                             "UNSORTEDE",
                                             "MM ECONOMY",
                                         ]

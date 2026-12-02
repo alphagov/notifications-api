@@ -120,10 +120,10 @@ def _create_fake_letter_callback_data(notification_id: uuid.UUID, billable_units
         mailing_product = "UNSORTEDE"
     elif postage == "europe":
         postage = "INTERNATIONAL"
-        mailing_product = "INT EU"
+        mailing_product = "SMALL UKM INT EU"
     else:
         postage = "INTERNATIONAL"
-        mailing_product = "INT ROW"
+        mailing_product = "SMALL UKM INT ROW"
 
     return {
         "id": "1234",

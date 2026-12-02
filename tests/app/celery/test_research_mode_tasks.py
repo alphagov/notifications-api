@@ -191,8 +191,8 @@ def test_failure_firetext_callback(phone_number):
         ("1", "first", "1ST", "UNCODED"),
         ("3", "second", "2ND", "MM"),
         ("4", "economy", "2ND", "UNSORTEDE"),
-        ("5", "europe", "INTERNATIONAL", "INT EU"),
-        ("2", "rest-of-world", "INTERNATIONAL", "INT ROW"),
+        ("5", "europe", "INTERNATIONAL", "SMALL UKM INT EU"),
+        ("2", "rest-of-world", "INTERNATIONAL", "SMALL UKM INT ROW"),
     ],
 )
 def test_create_fake_letter_callback_sends_letter_response(
