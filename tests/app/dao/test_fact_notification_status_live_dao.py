@@ -34,15 +34,40 @@ def test_upsert_notification_status_live_counts_for_non_zero_change(notify_db_se
     dimensions = _dimensions(sample_job)
 
     upsert_notification_status_live_counts([_count_change(dimensions, 4)])
+    db.session.commit()
     row = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).one()
 
     assert row.notification_count == 4
+
+
+def test_upsert_notification_status_live_counts_explicit_conn(notify_db_session, sample_job):
+    dimensions = _dimensions(sample_job)
+
+    with db.engine.connect() as connection:
+        upsert_notification_status_live_counts([_count_change(dimensions, 4)], connection=connection)
+        connection.commit()
+
+    row = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).one()
+
+    assert row.notification_count == 4
+
+
+def test_upsert_notification_status_live_counts_explicit_conn_rollback(notify_db_session, sample_job):
+    dimensions = _dimensions(sample_job)
+
+    with db.engine.connect() as connection:
+        upsert_notification_status_live_counts([_count_change(dimensions, 4)], connection=connection)
+        # upsert_notification_status_live_counts should *not* have committed its own changes
+        connection.rollback()
+
+    assert not notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).all()
 
 
 def test_upsert_notification_status_live_counts_for_zero_change(notify_db_session, sample_job):
     dimensions = _dimensions(sample_job)
 
     upsert_notification_status_live_counts([_count_change(dimensions, 0)])
+    db.session.commit()
     row = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).first()
 
     assert row is None
@@ -53,10 +78,12 @@ def test_upsert_notification_status_live_counts_for_negative_change(notify_db_se
 
     # add initial count
     upsert_notification_status_live_counts([_count_change(dimensions, 4)])
+    db.session.commit()
     created_at = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).one().created_at
 
     # apply negative change
     upsert_notification_status_live_counts([_count_change(dimensions, -3)])
+    db.session.commit()
     row = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).one()
 
     assert row.notification_count == 1
@@ -68,6 +95,7 @@ def test_upsert_notification_status_live_counts_for_negative_change_below_zero(n
     dimensions = _dimensions(sample_job)
 
     upsert_notification_status_live_counts([_count_change(dimensions, -5)])
+    db.session.commit()
     row = notify_db_session.query(FactNotificationStatusLive).filter_by(**dimensions).one()
 
     assert row.notification_count == -5
@@ -83,6 +111,7 @@ def test_upsert_notification_status_live_counts_for_multiple_changes(notify_db_s
             _count_change(other_dimensions, 3),
         ]
     )
+    db.session.commit()
 
     rows = notify_db_session.query(FactNotificationStatusLive).all()
 
@@ -104,6 +133,7 @@ def test_upsert_existing_notification_status_live_counts_for_multiple_changes(no
             _count_change(other_dimensions, 3),
         ]
     )
+    db.session.commit()
     rows = notify_db_session.query(FactNotificationStatusLive).all()
 
     assert len(rows) == 2
@@ -119,6 +149,7 @@ def test_upsert_existing_notification_status_live_counts_for_multiple_changes(no
             _count_change(other_dimensions, -1),
         ]
     )
+    db.session.commit()
     new_rows = notify_db_session.query(FactNotificationStatusLive).all()
 
     assert len(new_rows) == 2

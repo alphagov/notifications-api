@@ -9,7 +9,7 @@ from typing import Final
 from notifications_utils.semconv import set_service_instance_id
 from opentelemetry.instrumentation import auto_instrumentation
 
-from app import create_app
+from app import create_app, db
 from app.dao.notifications_wal_changes_dao import (
     REPLICATION_SLOT_UPTO_NCHANGES,
     LockNotAcquired,
@@ -32,9 +32,13 @@ def db_streamer_loop(app) -> None:
 
     while (pending := signal.sigpending()).isdisjoint(terminating_signals):
         try:
-            with app.app_context():
+            # note use of an explicit Connection here. we don't need the features of an ORM session and
+            # we *must* perform our actions using a single underlying db session. this connection won't
+            # get checked back in until we fall back out of this context manager.
+            with app.app_context(), db.engine.connect() as connection:
                 try:
                     result = dao_process_notifications_replication_slot_changes(
+                        connection=connection,
                         upto_nchanges=REPLICATION_SLOT_UPTO_NCHANGES,
                     )
                 except LockNotAcquired:
