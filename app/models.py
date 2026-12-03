@@ -2994,3 +2994,12 @@ class TemplatesToReminderTypes(db.Model):
 
     template_id = db.Column(UUID(as_uuid=True), db.ForeignKey("templates.id"), primary_key=True, nullable=False)
     reminder_type = db.Column(db.Enum(*REMINDER_TYPES, name="reminder_type"), nullable=False)
+
+
+class ReminderToUserToNotification(db.Model):
+    __tablename__ = "reminder_to_user_to_notification"
+
+    reminder_id = db.Column(UUID(as_uuid=True), db.ForeignKey("reminders.id"), nullable=False)
+    user_id = db.Column(UUID(as_uuid=True), db.ForeignKey("users.id"), nullable=False)
+    # can't have foreign key constraint as we delete notifications
+    notification_id = db.Column(UUID(as_uuid=True), primary_key=True, nullable=False)
