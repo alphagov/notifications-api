@@ -1024,7 +1024,9 @@ class ApiKey(db.Model, Versioned):
 
     def last_used(self):
         last_usage_for_key = (
-            ApiKeyUsage.query.filter(ApiKeyUsage.api_key_id == self.id).order_by(ApiKeyUsage.usage_hour.desc())
+            ApiKeyUsage.query.filter(
+                ApiKeyUsage.api_key_id == self.id, ApiKeyUsage.service_id == self.service_id
+            ).order_by(ApiKeyUsage.usage_hour.desc())
         ).first()
 
         if not last_usage_for_key:
