@@ -178,6 +178,12 @@ def dao_process_notifications_replication_slot_changes(
 
             connection.commit()
 
+        #
+        # do not do anything risky here - if it goes wrong and we throw an error *after* we've committed the changes
+        # but *before* we advance the replication slot to match it, we will risk double-applying the same changes
+        # in the next iteration.
+        #
+
         if change_counter_result.advanceable_lsn:
             # Advance the replication slot to the last processed SQL LSN
             # to avoid reprocessing the same changes in future runs.
