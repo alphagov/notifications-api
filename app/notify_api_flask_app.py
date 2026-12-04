@@ -13,3 +13,7 @@ class NotifyApiFlaskApp(Flask):
     @property
     def should_send_weekly_user_research_email(self):
         return self.config["WEEKLY_USER_RESEARCH_EMAIL_ENABLED"]
+
+    @property
+    def should_send_quarterly_manage_settings_email(self):
+        return self.config["QUARTERLY_MANAGE_SETTINGS_EMAIL_ENABLED"]
