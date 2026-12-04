@@ -1023,10 +1023,12 @@ class ApiKey(db.Model, Versioned):
             self._secret = signing.encode(str(secret))
 
     def last_used(self):
+
+        session = db.session_bulk
         last_usage_for_key = (
-            ApiKeyUsage.query.filter(
-                ApiKeyUsage.api_key_id == self.id, ApiKeyUsage.service_id == self.service_id
-            ).order_by(ApiKeyUsage.usage_hour.desc())
+            session.query(ApiKeyUsage)
+            .filter(ApiKeyUsage.api_key_id == self.id, ApiKeyUsage.service_id == self.service_id)
+            .order_by(ApiKeyUsage.usage_hour.desc())
         ).first()
 
         if not last_usage_for_key:
