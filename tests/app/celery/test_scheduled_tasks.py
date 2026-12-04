@@ -1,6 +1,6 @@
 import uuid
 from collections import deque, namedtuple
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest import mock
 from unittest.mock import ANY, call
 
@@ -42,6 +42,7 @@ from app.celery.scheduled_tasks import (
     generate_sms_delivery_stats,
     populate_annual_billing,
     process_notifications_replication_slot_changes,
+    quarterly_manage_settings_email,
     replay_created_notifications,
     run_populate_annual_billing,
     run_scheduled_jobs,
@@ -74,9 +75,11 @@ from app.models import Event, InboundNumber, Notification
 from tests.app import load_example_csv
 from tests.app.db import (
     create_email_branding,
+    create_ft_notification_status,
     create_job,
     create_notification,
     create_organisation,
+    create_service,
     create_template,
     create_template_email_file,
     create_user,
@@ -2264,6 +2267,43 @@ def test_weekly_user_research_email_skips_environments_with_setting_disabled(
 
     assert (
         "Not running weekly-user-research-email - configured not to send weekly user research email" in caplog.messages
+    )
+    assert not mock_send_email.called
+
+
+@freeze_time("2027-01-01T09:00:00")
+def test_quarterly_manage_settings_email(
+    notify_api, manage_settings_quarterly_review_template, notify_db_session, mocker
+):
+    mock_send_email = mocker.patch("app.celery.scheduled_tasks.send_notification_to_queue")
+
+    holder = create_user(email="holder@gov.uk", name="Holly", logged_in_at=None)
+    service_1 = create_service(service_name="Service 1", user=holder)
+    service_2 = create_service(service_name="Service 2", user=holder)
+    for service in (service_1, service_2):
+        create_ft_notification_status(date(2026, 12, 1), service=service)
+
+    with set_config(notify_api, "QUARTERLY_MANAGE_SETTINGS_EMAIL_ENABLED", True):
+        quarterly_manage_settings_email()
+
+    assert mock_send_email.call_args_list == [call(ANY, queue="notify-internal-tasks")]
+
+    notification = Notification.query.one()
+    assert notification.to == "holder@gov.uk"
+    assert notification.personalisation == {"name": "Holly", "service names": ["Service 1", "Service 2"]}
+
+
+def test_quarterly_manage_settings_email_skips_environments_with_setting_disabled(
+    notify_api, manage_settings_quarterly_review_template, notify_db_session, caplog, mocker
+):
+    mock_send_email = mocker.patch("app.celery.scheduled_tasks.send_notification_to_queue")
+
+    with set_config(notify_api, "QUARTERLY_MANAGE_SETTINGS_EMAIL_ENABLED", False):
+        quarterly_manage_settings_email()
+
+    assert (
+        "Not running quarterly-manage-settings-email - configured not to send quarterly manage settings email"
+        in caplog.messages
     )
     assert not mock_send_email.called
 
