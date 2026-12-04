@@ -3,10 +3,12 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, scoped_session
 
 from app import db
 from app.dao.dao_utils import autocommit, version_class
 from app.models import ApiKey, ApiKeyUsage
+from app.utils import retryable_query
 
 
 @autocommit
@@ -64,3 +66,12 @@ def create_api_key_hourly_usage_record_dao(service_id, api_key_id, endpoint, usa
         .on_conflict_do_nothing(index_elements=["service_id", "api_key_id", "endpoint", "usage_hour"])
     )
     db.session.execute(statement)
+
+
+@retryable_query()
+def get_last_used_for_api_keys(api_key_id, service_id, session: Session | scoped_session = db.session):
+    return (
+        session.query(ApiKeyUsage)
+        .filter(ApiKeyUsage.api_key_id == api_key_id, ApiKeyUsage.service_id == service_id)
+        .order_by(ApiKeyUsage.usage_hour.desc())
+    ).first()

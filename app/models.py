@@ -966,13 +966,10 @@ class ApiKey(db.Model, Versioned):
             self._secret = signing.encode(str(secret))
 
     def last_used(self):
+        from app.dao.api_key_dao import get_last_used_for_api_keys
 
         session = db.session_bulk
-        last_usage_for_key = (
-            session.query(ApiKeyUsage)
-            .filter(ApiKeyUsage.api_key_id == self.id, ApiKeyUsage.service_id == self.service_id)
-            .order_by(ApiKeyUsage.usage_hour.desc())
-        ).first()
+        last_usage_for_key = get_last_used_for_api_keys(self.id, self.service_id, session)
 
         if not last_usage_for_key:
             return None
