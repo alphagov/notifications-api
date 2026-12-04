@@ -78,6 +78,7 @@ from app.dao.provider_details_dao import (
 )
 from app.dao.services_dao import (
     dao_fetch_service_by_id,
+    dao_fetch_users_to_prompt_to_review_manage_settings,
     dao_find_services_sending_to_tv_numbers,
     dao_find_services_with_high_failure_rates,
 )
@@ -941,6 +942,46 @@ def weekly_user_research_email(self):
             recipient=user.email_address,
             service=notify_service,
             personalisation={"name": user.name},
+            notification_type=template.template_type,
+            api_key_id=None,
+            key_type=KEY_TYPE_NORMAL,
+            reply_to_text=notify_service.get_default_reply_to_email_address(),
+        )
+        send_notification_to_queue(saved_notification, queue=QueueNames.NOTIFY)
+
+
+@notify_celery.task(bind=True, name="quarterly-manage-settings-email")
+def quarterly_manage_settings_email(self):
+    """
+    Runs at the start of each quarter and emails active users with the manage settings permission, listing the
+    live services they should check still have the right people able to manage settings.
+    """
+    if not current_app.should_send_quarterly_manage_settings_email:
+        current_app.logger.info(
+            "Not running %s - configured not to send quarterly manage settings email",
+            self.name,
+            extra={"celery_task": self.name},
+        )
+        return
+
+    template = dao_get_template_by_id(current_app.config["MANAGE_SETTINGS_QUARTERLY_REVIEW_TEMPLATE_ID"])
+    notify_service = dao_fetch_service_by_id(current_app.config["NOTIFY_SERVICE_ID"])
+
+    services_by_user = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    extra = {"user_count": len(services_by_user)}
+    current_app.logger.info("Sending quarterly manage settings email to %(user_count)s users", extra, extra=extra)
+
+    for user, service_names in services_by_user.items():
+        saved_notification = persist_notification(
+            template_id=template.id,
+            template_version=template.version,
+            recipient=user.email_address,
+            service=notify_service,
+            personalisation={
+                "name": user.name,
+                "service names": service_names,
+            },
             notification_type=template.template_type,
             api_key_id=None,
             key_type=KEY_TYPE_NORMAL,

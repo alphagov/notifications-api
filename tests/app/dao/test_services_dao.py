@@ -45,6 +45,7 @@ from app.dao.services_dao import (
     dao_fetch_service_by_inbound_number,
     dao_fetch_todays_stats_for_all_services,
     dao_fetch_todays_stats_for_service,
+    dao_fetch_users_to_prompt_to_review_manage_settings,
     dao_find_services_sending_to_tv_numbers,
     dao_find_services_with_high_failure_rates,
     dao_remove_user_from_service,
@@ -78,6 +79,7 @@ from tests.app.db import (
     create_api_key_usage_record,
     create_email_branding,
     create_ft_billing,
+    create_ft_notification_status,
     create_inbound_number,
     create_invited_user,
     create_letter_branding,
@@ -1175,6 +1177,113 @@ def test_dao_fetch_active_users_with_manage_settings_for_service(notify_db_sessi
 
     assert len(users) == 2
     assert {user.id for user in users} == {active_user.id, active_user_2.id}
+
+
+def _create_sending_service(name, holders, *, sent_date=datetime(2026, 12, 1), key_type=KEY_TYPE_NORMAL, **kwargs):
+    service = create_service(service_name=name, user=holders[0], **kwargs)
+    for holder in holders[1:]:
+        dao_add_user_to_service(service, holder, [Permission(permission="manage_settings")])
+    if sent_date:
+        create_ft_notification_status(sent_date, service=service, key_type=key_type)
+    return service
+
+
+@freeze_time("2027-01-01 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_includes_sole_holder_whatever_last_login(
+    notify_db_session,
+):
+    recent = create_user(email="recent@foo.com", logged_in_at=datetime(2026, 12, 25))
+    never = create_user(email="never@foo.com", logged_in_at=None)
+    _create_sending_service("Recent", [recent])
+    _create_sending_service("Never", [never])
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    assert {user.email_address: names for user, names in result.items()} == {
+        "recent@foo.com": ["Recent"],
+        "never@foo.com": ["Never"],
+    }
+
+
+@freeze_time("2027-01-01 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_includes_all_holders_if_none_signed_in_recently(
+    notify_db_session,
+):
+    old = create_user(email="old@foo.com", logged_in_at=datetime(2026, 3, 31))
+    never = create_user(email="never@foo.com", logged_in_at=None)
+    _create_sending_service("Dormant", [old, never])
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    assert {user.email_address for user in result} == {"old@foo.com", "never@foo.com"}
+
+
+@freeze_time("2027-01-01 09:00")
+@pytest.mark.parametrize(
+    "last_login, expected_included",
+    [
+        (datetime(2026, 4, 1, 9, 0), False),
+        (datetime(2026, 4, 1, 8, 59), True),
+    ],
+)
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_nine_month_boundary(
+    notify_db_session, last_login, expected_included
+):
+    holder = create_user(email="holder@foo.com", logged_in_at=last_login)
+    other = create_user(email="other@foo.com", logged_in_at=datetime(2025, 1, 1))
+    _create_sending_service("Service", [holder, other])
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    assert bool(result) is expected_included
+
+
+@freeze_time("2027-01-01 09:00")
+@pytest.mark.parametrize(
+    "service_kwargs, sent_date, key_type",
+    [
+        ({"restricted": True}, datetime(2026, 12, 1), KEY_TYPE_NORMAL),
+        ({"active": False}, datetime(2026, 12, 1), KEY_TYPE_NORMAL),
+        ({}, None, KEY_TYPE_NORMAL),
+        ({}, datetime(2025, 12, 31), KEY_TYPE_NORMAL),
+        ({}, datetime(2026, 12, 1), KEY_TYPE_TEST),
+    ],
+)
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_excludes_ineligible_services(
+    notify_db_session, service_kwargs, sent_date, key_type
+):
+    holder = create_user(email="holder@foo.com", logged_in_at=None)
+    _create_sending_service("Service", [holder], sent_date=sent_date, key_type=key_type, **service_kwargs)
+
+    assert not dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+
+@freeze_time("2027-01-01 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_ignores_inactive_and_non_manage_settings_users(
+    notify_db_session,
+):
+    active = create_user(email="active@foo.com", logged_in_at=None)
+    inactive = create_user(email="inactive@foo.com", state="inactive", logged_in_at=datetime(2026, 12, 25))
+    service = _create_sending_service("Service", [active, inactive])
+    template_only = create_user(email="templates@foo.com", logged_in_at=datetime(2026, 12, 25))
+    dao_add_user_to_service(service, template_only, [Permission(permission="manage_templates")])
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    # the inactive holder's recent sign-in doesn't count and they are not emailed
+    assert {user.email_address for user in result} == {"active@foo.com"}
+
+
+@freeze_time("2027-01-01 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_groups_service_names_by_user(notify_db_session):
+    holder = create_user(email="holder@foo.com", logged_in_at=None)
+    _create_sending_service("B service", [holder])
+    _create_sending_service("A service", [holder])
+    create_ft_notification_status(datetime(2026, 11, 1), service=Service.query.filter_by(name="A service").one())
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+
+    assert list(result.values()) == [["A service", "B service"]]
 
 
 def test_dao_fetch_service_by_inbound_number_with_inbound_number(notify_db_session):
