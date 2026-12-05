@@ -20,7 +20,7 @@ from app.dao.notifications_wal_changes_dao import (
     LockNotAcquired,
     dao_process_notifications_replication_slot_changes,
 )
-from app.metrics.db_streamer import record_iteration_duration
+from app.metrics.db_streamer import record_iteration_duration, record_process_changes_result
 from app.notify_api_flask_app import NotifyApiFlaskApp
 
 logger = logging.getLogger("db_streamer")
@@ -95,6 +95,8 @@ def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
                     # quickly if necessary
                     backoff_index = 1
                     continue
+
+                record_process_changes_result(result)
 
                 if not result.raw_change_rows:
                     record_iteration_duration(perf_counter() - iteration_start_time, "no_raw_changes")
