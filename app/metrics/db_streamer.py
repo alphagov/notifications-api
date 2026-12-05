@@ -44,6 +44,22 @@ _result_raw_change_rows = _meter.create_histogram(
 )
 
 
+_result_change_counts = _meter.create_histogram(
+    "db_streamer.iteration.result.change_counts",
+    unit="1",
+    description="Total number of (INSERT/UPDATE/DELETE) changes counted or ignored in this db_streamer iteration.",
+    explicit_bucket_boundaries_advisory=COUNT_HISTOGRAM_BUCKETS,
+)
+
+
+_result_applied_upserts = _meter.create_histogram(
+    "db_streamer.iteration.result.applied_upserts",
+    unit="1",
+    description="Total number of rows 'upsert'ed by this db_streamer iteration.",
+    explicit_bucket_boundaries_advisory=COUNT_HISTOGRAM_BUCKETS,
+)
+
+
 def record_iteration_duration(duration: float, outcome: str) -> None:
     attributes: dict[str, AttributeValue] = {
         "db_streamer.iteration.outcome": outcome,
@@ -59,3 +75,40 @@ def record_iteration_duration(duration: float, outcome: str) -> None:
 
 def record_process_changes_result(result: ProcessNotificationsReplicationSlotChangesResult) -> None:
     _result_raw_change_rows.record(result.raw_change_rows)
+    _result_applied_upserts.record(result.applied_upserts)
+
+    _result_change_counts.record(
+        result.counted_inserts,
+        {
+            "db_streamer.iteration.result.changes.operation": "insert",
+            "db_streamer.iteration.result.changes.treatment": "counted",
+        },
+    )
+    _result_change_counts.record(
+        result.counted_updates,
+        {
+            "db_streamer.iteration.result.changes.operation": "update",
+            "db_streamer.iteration.result.changes.treatment": "counted",
+        },
+    )
+    _result_change_counts.record(
+        result.ignored_inserts,
+        {
+            "db_streamer.iteration.result.changes.operation": "insert",
+            "db_streamer.iteration.result.changes.treatment": "ignored",
+        },
+    )
+    _result_change_counts.record(
+        result.ignored_updates,
+        {
+            "db_streamer.iteration.result.changes.operation": "update",
+            "db_streamer.iteration.result.changes.treatment": "ignored",
+        },
+    )
+    _result_change_counts.record(
+        result.ignored_deletes,
+        {
+            "db_streamer.iteration.result.changes.operation": "delete",
+            "db_streamer.iteration.result.changes.treatment": "ignored",
+        },
+    )
