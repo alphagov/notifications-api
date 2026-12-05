@@ -104,7 +104,7 @@ FullDimensions._fields_and_created_at_set = frozenset(FullDimensions._fields + (
 
 
 class ProcessNotificationsReplicationSlotChangesResult(NamedTuple):
-    change_count_buckets: int
+    change_counter_keys: int
     advanced_to_lsn: str | None
     raw_change_rows: int
     counted_inserts: int
@@ -201,7 +201,7 @@ def dao_process_notifications_replication_slot_changes(
         extra = {
             "slot_name": slot_name,
             "advanced_to_lsn": change_counter_result.advanceable_lsn,
-            "change_count_buckets": len(change_counter_result.change_counter),
+            "change_counter_keys": len(change_counter_result.change_counter),
             "raw_change_rows": change_counter_result.raw_change_rows,
             "counted_inserts": change_counter_result.counted_inserts,
             "counted_updates": change_counter_result.counted_updates,
@@ -219,7 +219,7 @@ def dao_process_notifications_replication_slot_changes(
 
         # Return a summary of the replication slot processing results
         return ProcessNotificationsReplicationSlotChangesResult(
-            change_count_buckets=len(change_counter_result.change_counter),
+            change_counter_keys=len(change_counter_result.change_counter),
             advanced_to_lsn=change_counter_result.advanceable_lsn,
             raw_change_rows=change_counter_result.raw_change_rows,
             counted_inserts=change_counter_result.counted_inserts,
