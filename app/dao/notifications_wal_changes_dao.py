@@ -114,6 +114,16 @@ class ProcessNotificationsReplicationSlotChangesResult(NamedTuple):
     ignored_deletes: int
     applied_upserts: int
 
+    def get_write_reduction_factor(self) -> float | None:
+        """
+        return factor by which this iteration reduced row-writes compared to a naive change-tracking implementation
+        (e.g. using triggers), 1.0 being no reduction.
+        """
+        if not self.applied_upserts:
+            return None
+
+        return (self.counted_inserts + (self.counted_updates * 2)) / self.applied_upserts
+
 
 class LockNotAcquired(RuntimeError):
     pass
@@ -198,27 +208,8 @@ def dao_process_notifications_replication_slot_changes(
             )
             _advance_replication_slot(connection, change_counter_result.advanceable_lsn, slot_name=slot_name)
 
-        extra = {
-            "slot_name": slot_name,
-            "advanced_to_lsn": change_counter_result.advanceable_lsn,
-            "change_counter_keys": len(change_counter_result.change_counter),
-            "raw_change_rows": change_counter_result.raw_change_rows,
-            "counted_inserts": change_counter_result.counted_inserts,
-            "counted_updates": change_counter_result.counted_updates,
-            "ignored_inserts": change_counter_result.ignored_inserts,
-            "ignored_updates": change_counter_result.ignored_updates,
-            "ignored_deletes": change_counter_result.ignored_deletes,
-            "applied_upserts": applied_upserts,
-            "duration": perf_counter() - start_time,
-        }
-        current_app.logger.info(
-            "%s total replication changes processed",
-            change_counter_result.counted_inserts + change_counter_result.counted_updates,
-            extra=extra,
-        )
-
-        # Return a summary of the replication slot processing results
-        return ProcessNotificationsReplicationSlotChangesResult(
+        # Build a summary of the replication slot processing results to return
+        ret = ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=len(change_counter_result.change_counter),
             advanced_to_lsn=change_counter_result.advanceable_lsn,
             raw_change_rows=change_counter_result.raw_change_rows,
@@ -229,6 +220,28 @@ def dao_process_notifications_replication_slot_changes(
             ignored_deletes=change_counter_result.ignored_deletes,
             applied_upserts=applied_upserts,
         )
+
+        extra = {
+            "slot_name": slot_name,
+            "change_counter_keys": ret.change_counter_keys,
+            "advanced_to_lsn": ret.advanced_to_lsn,
+            "raw_change_rows": ret.raw_change_rows,
+            "counted_inserts": ret.counted_inserts,
+            "counted_updates": ret.counted_updates,
+            "ignored_inserts": ret.ignored_inserts,
+            "ignored_updates": ret.ignored_updates,
+            "ignored_deletes": ret.ignored_deletes,
+            "applied_upserts": ret.applied_upserts,
+            "write_reduction_factor": ret.get_write_reduction_factor(),
+            "duration": perf_counter() - start_time,
+        }
+        current_app.logger.info(
+            "%s total replication changes processed",
+            ret.counted_inserts + ret.counted_updates,
+            extra=extra,
+        )
+
+        return ret
     except Exception:
         # Ensure a failed statement does not poison the session for cleanup queries.
         connection.rollback()

@@ -951,7 +951,11 @@ def test_advances_replication_slot_to_batch_last_lsn_after_upserting_counts(mock
         ),
     )
     manager.attach_mock(
-        mocker.patch("app.dao.notifications_wal_changes_dao._upsert_notification_status_live_count", autospec=True),
+        mocker.patch(
+            "app.dao.notifications_wal_changes_dao._upsert_notification_status_live_count",
+            autospec=True,
+            return_value=1,
+        ),
         "upsert",
     )
     manager.attach_mock(
