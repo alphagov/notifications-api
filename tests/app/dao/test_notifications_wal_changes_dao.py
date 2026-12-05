@@ -819,7 +819,7 @@ def test_does_not_raise_when_no_changes_or_lsn_returned(mocker):
     result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
-        change_count_buckets=0,
+        change_counter_keys=0,
         advanced_to_lsn=None,
         raw_change_rows=0,
         counted_inserts=0,
@@ -1180,7 +1180,7 @@ def test_returns_summary_of_processed_changes(mocker):
         result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
-        change_count_buckets=2,
+        change_counter_keys=2,
         advanced_to_lsn="0/FF",
         raw_change_rows=4,
         counted_inserts=1,
@@ -1227,7 +1227,7 @@ def test_ignores_inserts_on_notification_history_table(mocker):
         result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
-        change_count_buckets=0,
+        change_counter_keys=0,
         advanced_to_lsn="0/E5",
         raw_change_rows=3,
         counted_inserts=0,
