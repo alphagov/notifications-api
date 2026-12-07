@@ -4,11 +4,12 @@ import signal
 from collections.abc import Iterator, Set
 from itertools import chain
 from logging.config import dictConfig as logging_dictConfig
+from pathlib import Path
 from select import select
 from sys import exit
 from typing import Final
 
-from flask import Flask
+from flask import Flask, current_app
 from notifications_utils.semconv import set_service_instance_id
 from opentelemetry.instrumentation import auto_instrumentation
 
@@ -53,6 +54,14 @@ def _interruptible_sleep(signal_read_fd: int, timeout: float) -> Set[signal.Sign
         return frozenset({})
 
 
+def _report_healthy() -> None:
+    # update a file's timestamp - this can be checked by a healthcheck process which will fail if it's
+    # too far in the past
+    healthcheck_file = Path(current_app.config["DB_STREAMER_HEALTHCHECK_FILE"])
+    healthcheck_file.parent.mkdir(parents=True, exist_ok=True)
+    healthcheck_file.touch()
+
+
 def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
     toplevel_exception_count: int = 0
     backoff_index: int = 0
@@ -67,6 +76,8 @@ def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
             # we *must* perform our actions using a single underlying db session. this connection won't
             # get checked back in until we fall back out of this context manager.
             with app.app_context(), db.engine.connect() as connection:
+                _report_healthy()  # we've managed to enter the app context and check out a connection at least
+
                 try:
                     result = dao_process_notifications_replication_slot_changes(
                         connection=connection,

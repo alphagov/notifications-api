@@ -42,7 +42,12 @@ RUN make generate-version-file  # This file gets copied across
 ##### Production Image #######################################################
 FROM base AS production
 
-RUN groupadd -r notify && useradd -r -g notify notify && chown -R notify:notify /home/vcap
+RUN groupadd -r notify && \
+    useradd -r -g notify notify && \
+    chown -R notify:notify /home/vcap && \
+    mkdir -m 0770 -p /var/run/notify && \
+    chown -R notify:notify /var/run/notify
+
 USER notify
 
 RUN mkdir /home/vcap/logs

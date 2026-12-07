@@ -546,6 +546,8 @@ class Config:
         CELERY["worker_soft_shutdown_timeout"] = float(os.getenv("CELERYD_WORKER_SOFT_SHUTDOWN_TIMEOUT", ""))
         CELERY["worker_enable_soft_shutdown_on_idle"] = True
 
+    DB_STREAMER_HEALTHCHECK_FILE = "/var/run/notify/db_streamer/healthy"
+
     SENDING_NOTIFICATIONS_TIMEOUT_PERIOD = 259200  # 3 days
 
     SIMULATED_EMAIL_ADDRESSES = (
