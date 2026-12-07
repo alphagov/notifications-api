@@ -242,6 +242,7 @@ def register_blueprint(application):
     from app.provider_details.rest import (
         provider_details as provider_details_blueprint,
     )
+    from app.provider_receipts.rest import provider_receipts_blueprint
     from app.service.callback_rest import service_callback_blueprint
     from app.service.rest import service_blueprint
     from app.service_invite.rest import (
@@ -263,6 +264,9 @@ def register_blueprint(application):
         g.user_id = None
 
     application.before_request(ensure_user_id_attribute_before_request)
+
+    provider_receipts_blueprint.before_request(requires_functional_test_auth)
+    application.register_blueprint(provider_receipts_blueprint)
 
     service_blueprint.before_request(requires_admin_auth)
     application.register_blueprint(service_blueprint, url_prefix="/service")
