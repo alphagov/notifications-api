@@ -236,8 +236,9 @@ def dao_process_notifications_replication_slot_changes(
             "duration": perf_counter() - start_time,
         }
         current_app.logger.info(
-            "%s total replication changes processed",
+            "%s total replication changes processed from %s json payloads",
             ret.counted_inserts + ret.counted_updates,
+            ret.raw_change_rows,
             extra=extra,
         )
 
