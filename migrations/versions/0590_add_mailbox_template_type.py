@@ -23,6 +23,15 @@ def downgrade():
     original_values = ("sms", "email", "letter", "broadcast")
     original_type = sa.Enum(*original_values, name=enum_name)
 
+    op.execute(
+        "DELETE FROM notifications WHERE template_id IN (SELECT id FROM templates WHERE template_type = 'mailbox')"
+    )
+    op.execute(
+        "DELETE FROM template_folder_map WHERE template_id IN (SELECT id FROM templates WHERE template_type = 'mailbox')"
+    )
+    op.execute(
+        "DELETE FROM template_redacted WHERE template_id IN (SELECT id FROM templates WHERE template_type = 'mailbox')"
+    )
     op.execute("DELETE FROM templates WHERE template_type = 'mailbox'")
     op.execute("DELETE FROM templates_history WHERE template_type = 'mailbox'")
 
