@@ -3,7 +3,6 @@ import os
 import signal
 from collections.abc import Iterator, Set
 from itertools import chain
-from logging.config import dictConfig as logging_dictConfig
 from pathlib import Path
 from select import select
 from sys import exit
@@ -11,21 +10,19 @@ from time import perf_counter
 from typing import Final
 
 from flask import Flask, current_app
-from notifications_utils.semconv import set_service_instance_id
-from opentelemetry.instrumentation import auto_instrumentation
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app import create_app, db
+from app import db
 from app.dao.notifications_wal_changes_dao import (
     REPLICATION_SLOT_UPTO_NCHANGES,
     LockNotAcquired,
     dao_process_notifications_replication_slot_changes,
 )
 from app.metrics.db_streamer import record_iteration_duration, record_process_changes_result
-from app.notify_api_flask_app import NotifyApiFlaskApp
 
-logger = logging.getLogger("db_streamer")
+# not using current_app.logger because we'll be jumping in and out of app contexts
+logger = logging.getLogger(__name__)
 
 
 # this sequence determines how many seconds we will sleep as we decide whether our loop should be tighter
@@ -34,7 +31,6 @@ logger = logging.getLogger("db_streamer")
 # changes for a while will be sleeping for the maximum (`BACKOFF_SEQUENCE[-1]` seconds) every iteration.
 BACKOFF_SEQUENCE: Final[tuple[float, ...]] = (0,) + ((1,) * 10) + ((5,) * 20) + ((10,) * 20) + (20,)
 
-TERMINATING_SIGNALS: Final[Set[signal.Signals]] = frozenset((signal.SIGINT, signal.SIGTERM))
 TOPLEVEL_EXCEPTION_LIMIT: Final[int] = 20
 
 
@@ -48,12 +44,14 @@ def _read_fd_until_blocks(fd: int, read_size: int) -> Iterator[bytes]:
             return
 
 
-def _interruptible_sleep(signal_read_fd: int, timeout: float) -> Set[signal.Signals]:
+def _interruptible_sleep(
+    signal_read_fd: int, timeout: float, terminating_signals: Set[signal.Signals]
+) -> Set[signal.Signals]:
     readable, *_ = select((signal_read_fd,), (), (), timeout)
     if readable:
         received_signals = {signal.Signals(n) for n in chain.from_iterable(_read_fd_until_blocks(readable[0], 1024))}
 
-        return received_signals & TERMINATING_SIGNALS
+        return received_signals & terminating_signals
     else:
         return frozenset({})
 
@@ -90,13 +88,13 @@ def _ensure_slot_exists(connection: Connection, slot_name: str) -> None:
         logger.info("Created replication slot %(slot_name)r", extra, extra=extra)
 
 
-def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
+def db_streamer_loop(app: Flask, signal_read_fd: int, terminating_signals: Set[signal.Signals]) -> None:
     toplevel_exception_count: int = 0
     backoff_index: int = 0
 
     while not (
         received_signals := _interruptible_sleep(
-            signal_read_fd, BACKOFF_SEQUENCE[min(len(BACKOFF_SEQUENCE) - 1, backoff_index)]
+            signal_read_fd, BACKOFF_SEQUENCE[min(len(BACKOFF_SEQUENCE) - 1, backoff_index)], terminating_signals
         )
     ):
         iteration_start_time: float = perf_counter()
@@ -167,54 +165,3 @@ def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
                 backoff_index = min(len(BACKOFF_SEQUENCE) - 1, backoff_index + 1)
     else:
         logger.info("Received terminating signal(s): %s", ", ".join(s.name for s in received_signals))
-
-
-if __name__ == "__main__":
-    # set up signal handling to write TERMINATING_SIGNALS events to a file descriptor using set_wakeup_fd instead
-    # of actually interrupting us while we're processing. we can pick up the signal "synchronously" when we have
-    # finished the iteration and gracefully exit the loop.
-    signal_read_fd, signal_write_fd = os.pipe()
-    os.set_blocking(signal_read_fd, False)
-    os.set_blocking(signal_write_fd, False)
-
-    for s in TERMINATING_SIGNALS:
-        # set_wakeup_fd will only operate for signals we've set a handler for, so install a dummy handler
-        signal.signal(s, lambda n, f: None)
-
-    signal.set_wakeup_fd(signal_write_fd)
-
-    if os.environ.get("OTEL_SERVICE_NAME") is not None:
-        set_service_instance_id()
-        auto_instrumentation.initialize()
-
-    application = NotifyApiFlaskApp("app")
-    create_app(application)
-    application.config["ENABLE_DATABASE_CONNECTION_CHECKOUT_OUTSIDE_CONTEXT_WARNING"] = False
-
-    logging_dictConfig(
-        {
-            # configuration very similar to that we apply to celery
-            "version": 1,
-            "disable_existing_loggers": False,
-            "formatters": {
-                "generic": {
-                    "class": "notifications_utils.logging.formatting.JSONFormatter",
-                    "format": "ext://notifications_utils.logging.formatting.LOG_FORMAT",
-                    "datefmt": "ext://notifications_utils.logging.formatting.TIME_FORMAT",
-                },
-            },
-            "handlers": {
-                "default": {
-                    "formatter": "generic",
-                    "class": "logging.StreamHandler",
-                    "stream": "ext://sys.stdout",
-                },
-            },
-            "loggers": {
-                "db_streamer": {"handlers": ["default"], "level": "INFO", "propagate": False},
-            },
-        }
-    )
-    logger.info("Logging configured")
-
-    db_streamer_loop(application, signal_read_fd)
