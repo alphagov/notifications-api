@@ -148,6 +148,17 @@ def sms_providers(notify_db_session):
     get_provider_details_by_identifier("firetext").priority = 0
 
 
+# if this is inappropriate for any particular test we could always add a mark to allow skipping this
+@pytest.fixture(scope="function", autouse=True)
+def commit_fixtures():
+    """
+    Commits any latent changes made to the db session by fixtures before the test runs.
+
+    Relies on pytest_runtest_setup to ensure it runs late in the fixture order.
+    """
+    db.session.commit()
+
+
 @pytest.fixture(scope="function")
 def notify_app_no_context(notify_api):
     """
@@ -177,6 +188,11 @@ def notify_app_no_context(notify_api):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
+    # suggest to pytest that commit_fixtures should be run (almost) last if present
+    if "commit_fixtures" in item.fixturenames:
+        item.fixturenames.remove("commit_fixtures")
+        item.fixturenames.append("commit_fixtures")
+
     # suggest to pytest that notify_app_no_context should be run last if present - most fixtures
     # expect an app context to be present and we want to still be able to use such fixtures
     # with notify_app_no_context tests
