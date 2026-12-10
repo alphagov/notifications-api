@@ -1,9 +1,11 @@
 # total=False to make all keys optional by default, except those marked as Required
+import hashlib
 import json
 import struct
 from collections import Counter
 from collections.abc import Collection, Container, Iterable, Sequence, Set
 from datetime import date, datetime
+from functools import cache
 from time import perf_counter
 from typing import NamedTuple, Self, TypedDict
 
@@ -28,7 +30,6 @@ class TableName(NamedTuple):
         return f"{self.schema}.{self.table}"
 
 
-REPLICATION_SLOT_NAME: str = "notify_wal2json_slot"
 REPLICATION_SLOT_UPTO_NCHANGES: int = 10_000
 
 # We want to ignore "insert" changes on certain tables.
@@ -50,9 +51,16 @@ REPLICATION_SLOT_KEY_TYPES: Set[str] = frozenset(
     )
 )
 
-# Use the first eight bytes of the slot name as a deterministic signed 64-bit advisory lock ID.
-# This is inline with the way we build lock IDs for advisory locks for database migrations.
-REPLICATION_ADVISORY_LOCK_ID = struct.unpack(">q", struct.pack("8s", REPLICATION_SLOT_NAME.encode()))[0]
+
+@cache
+def _get_advisory_lock_id(slot_name: str) -> int:
+    # hashing slot name - prefix or suffix may be commonly reused so dangerous to use as abbreviation
+    slot_name_hash = hashlib.sha256(slot_name.encode("utf-8")).digest()
+
+    # Use "slot" then the first four bytes of the hashed slot name as a deterministic signed 64-bit
+    # advisory lock ID. This is inline with the way we build lock IDs for advisory locks for database
+    # migrations.
+    return struct.unpack(">q", struct.pack("8s", b"slot" + slot_name_hash[:4]))[0]
 
 
 class _NameValueDict(TypedDict):
@@ -130,11 +138,11 @@ class LockNotAcquired(RuntimeError):
 
 
 def dao_process_notifications_replication_slot_changes(
+    slot_name: str,
     *,
     connection: Connection | None = None,
-    slot_name: str = REPLICATION_SLOT_NAME,
+    advisory_lock_id: int | None = None,
     upto_nchanges: int = REPLICATION_SLOT_UPTO_NCHANGES,
-    advisory_lock_id: int = REPLICATION_ADVISORY_LOCK_ID,
     insert_table_names: Set[TableName] = REPLICATION_SLOT_INSERT_TABLE_NAMES,
     update_table_names: Set[TableName] = REPLICATION_SLOT_UPDATE_TABLE_NAMES,
     key_types: Container[str] = REPLICATION_SLOT_KEY_TYPES,
@@ -145,6 +153,9 @@ def dao_process_notifications_replication_slot_changes(
         # the same underlying db connection across transactions because we're using session
         # level advisory locks
         connection = db.session.connection()
+
+    if advisory_lock_id is None:
+        advisory_lock_id = _get_advisory_lock_id(slot_name)
 
     start_time = perf_counter()
     lock_acquired = False
