@@ -177,6 +177,12 @@ def _prepare_personalisation_for_post_notification(personalisation, sanitise_con
 
 
 def sanitise_personalisation_item(value):
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [None if item is None else sanitise_personalisation_item(str(item)) for item in value]
+    if not isinstance(value, str):
+        value = str(value)
     value = _find_and_sanitise_urls(value)
     sanitised_value = _escape_markdown_characters(value)
 
@@ -208,7 +214,7 @@ def _get_sanitised_content(unsanitised_personalisation, personalisation):
         "sanitised_content": {
             key: {"unsanitised": unsanitised_personalisation[key], "sanitised": personalisation[key]}
             for key, value in personalisation.items()
-            if personalisation[key] != unsanitised_personalisation[key]
+            if str(personalisation[key]) != str(unsanitised_personalisation[key])
         }
     }
 
