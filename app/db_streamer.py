@@ -164,4 +164,4 @@ def db_streamer_loop(app: Flask, signal_read_fd: int, terminating_signals: Set[s
                 # before backoff_index gets very high anyway
                 backoff_index = min(len(BACKOFF_SEQUENCE) - 1, backoff_index + 1)
     else:
-        logger.info("Received terminating signal(s): %s", ", ".join(s.name for s in received_signals))
+        logger.info("Received terminating signal(s): %s", ", ".join(s.name for s in sorted(received_signals)))

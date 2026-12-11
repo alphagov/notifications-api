@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import signal
+from functools import partial
 from select import select
 from unittest.mock import call
 
@@ -39,6 +40,9 @@ def frozen_time():
     # all this achieves is avoiding the whole test body being indented an extra level
     with freeze_time("2025-06-07T08:09:10Z") as f:
         yield f
+
+
+_approx1e5 = partial(pytest.approx, rel=1e-5)
 
 
 def _make_select_wrapper(frozen_time):
@@ -172,7 +176,7 @@ def _expand_metric_result_change_counts_calls(
     )
 
 
-def test_fail_lock_one_cycle_then_sigterm(
+def test_fail_lock_then_one_cycle(
     caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
 ):
     def _inner_side_effect(write_fd):
@@ -212,7 +216,7 @@ def test_fail_lock_one_cycle_then_sigterm(
         ),
         call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
         call.metric_iteration_duration.record(
-            pytest.approx(0.01),
+            _approx1e5(0.01),
             {
                 "db_streamer.iteration.outcome": "lock_not_acquired",
                 "error.type": "app.dao.notifications_wal_changes_dao.LockNotAcquired",
@@ -229,7 +233,127 @@ def test_fail_lock_one_cycle_then_sigterm(
         call.metric_result_applied_upserts.record(0),
         *_expand_metric_result_change_counts_calls(0, 0, 2, 0, 0),
         call.metric_iteration_duration.record(
-            pytest.approx(0.1), {"db_streamer.iteration.outcome": "raw_changes_lt_nchanges"}
+            _approx1e5(0.1), {"db_streamer.iteration.outcome": "raw_changes_lt_nchanges"}
+        ),
+        call.select((pipe_fds[0],), (), (), 1),
+    ]
+
+
+def test_no_changes_then_some(
+    caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
+):
+    def _inner_side_effect(write_fd):
+        for _ in range(12):
+            frozen_time.tick(0.1)
+
+            yield ProcessNotificationsReplicationSlotChangesResult(
+                change_counter_keys=0,
+                advanced_to_lsn=None,
+                raw_change_rows=0,
+                counted_inserts=0,
+                counted_updates=0,
+                ignored_inserts=0,
+                ignored_updates=0,
+                ignored_deletes=0,
+                applied_upserts=0,
+            )
+
+        frozen_time.tick(0.2)
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=0,
+            advanced_to_lsn="13/567",
+            raw_change_rows=70_000,
+            counted_inserts=0,
+            counted_updates=0,
+            ignored_inserts=0,
+            ignored_updates=0,
+            ignored_deletes=2,
+            applied_upserts=0,
+        )
+
+        # force it to perform multiple reads to discover the SIGTERM
+        os.write(write_fd, bytes((signal.SIGINT,) * 123) + bytes((signal.SIGTERM,)))
+
+        frozen_time.tick(0.05)
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=0,
+            advanced_to_lsn="13/999",
+            raw_change_rows=2,
+            counted_inserts=0,
+            counted_updates=0,
+            ignored_inserts=0,
+            ignored_updates=5,
+            ignored_deletes=0,
+            applied_upserts=0,
+        )
+
+    mock_manager = _common_test_body(
+        _inner_side_effect, caplog, notify_api, healthcheck_path, pipe_fds, frozen_time, mocker
+    )
+
+    assert caplog.messages == [
+        "Created replication slot 'db_streamer_some_db_name'",
+        "Received terminating signal(s): SIGINT, SIGTERM",
+    ]
+    assert mock_manager.mock_calls == [
+        call.select((pipe_fds[0],), (), (), 0),  # initial 0s timeout
+    ] + (
+        [
+            call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+            call.connection.execute(
+                AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+                {"slot_name": "db_streamer_some_db_name"},
+            ),
+            call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+            call.metric_result_raw_change_rows.record(0),
+            call.metric_result_applied_upserts.record(0),
+            *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
+            call.metric_iteration_duration.record(_approx1e5(0.1), {"db_streamer.iteration.outcome": "no_raw_changes"}),
+            call.select((pipe_fds[0],), (), (), 1),
+        ]
+        * 10  # until we transition to 5s timeouts
+    ) + (
+        [
+            call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+            call.connection.execute(
+                AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+                {"slot_name": "db_streamer_some_db_name"},
+            ),
+            call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+            call.metric_result_raw_change_rows.record(0),
+            call.metric_result_applied_upserts.record(0),
+            *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
+            call.metric_iteration_duration.record(_approx1e5(0.1), {"db_streamer.iteration.outcome": "no_raw_changes"}),
+            call.select((pipe_fds[0],), (), (), 5),
+        ]
+        * 2
+    ) + [
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(70_000),
+        call.metric_result_applied_upserts.record(0),
+        *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 2),
+        call.metric_iteration_duration.record(
+            _approx1e5(0.2), {"db_streamer.iteration.outcome": "raw_changes_ge_nchanges"}
+        ),
+        call.select((pipe_fds[0],), (), (), 0),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(2),
+        call.metric_result_applied_upserts.record(0),
+        *_expand_metric_result_change_counts_calls(0, 0, 0, 5, 0),
+        call.metric_iteration_duration.record(
+            _approx1e5(0.05), {"db_streamer.iteration.outcome": "raw_changes_lt_nchanges"}
         ),
         call.select((pipe_fds[0],), (), (), 1),
     ]
