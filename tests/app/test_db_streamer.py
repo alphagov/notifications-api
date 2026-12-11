@@ -1,10 +1,14 @@
+import logging
 import os
 import pathlib
+import re
 import signal
 from select import select
+from unittest.mock import call
 
 import pytest
 from freezegun import freeze_time
+from notifications_utils.testing.comparisons import AnyStringMatching
 
 from app.dao.notifications_wal_changes_dao import LockNotAcquired, ProcessNotificationsReplicationSlotChangesResult
 from app.db_streamer import db_streamer_loop
@@ -57,28 +61,128 @@ def _make_select_wrapper(frozen_time):
     return select_wrapper
 
 
-def test_dummy(caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker):
+def _common_test_body(inner_side_effect, caplog, app, healthcheck_path, pipe_fds, frozen_time, mocker):
+    caplog.set_level(logging.DEBUG, logger="app.db_streamer")
+
+    mock_manager = mocker.Mock()
+
+    mock_manager.attach_mock(
+        mocker.patch(
+            "app.db_streamer.dao_process_notifications_replication_slot_changes",
+            autospec=True,
+            side_effect=inner_side_effect(pipe_fds[1]),
+        ),
+        "inner",
+    )
+    mock_manager.attach_mock(mocker.spy(pathlib.PosixPath, "touch"), "touch")
+    mock_manager.attach_mock(
+        mocker.patch("app.db_streamer.select", autospec=True, wraps=_make_select_wrapper(frozen_time)), "select"
+    )
+
+    slot_created = False
+
+    def _execute_side_effect(statement, params):
+        nonlocal slot_created
+        if "pg_create_logical_replication_slot" in str(statement):
+            r = mocker.Mock()
+            r.all.return_value = () if slot_created else ((params["slot_name"], "12/345"),)
+            slot_created = True
+            return r
+
+        return mocker.DEFAULT
+
+    mock_manager.attach_mock(
+        mocker.patch("app.db_streamer.db").engine.connect.return_value.__enter__.return_value, "connection"
+    )
+    mock_manager.connection.engine.url.database = "some_db_name"
+    mock_manager.connection.execute.side_effect = _execute_side_effect
+
+    mock_manager.attach_mock(
+        mocker.patch("app.metrics.db_streamer._iteration_duration", autospec=True), "metric_iteration_duration"
+    )
+    mock_manager.attach_mock(
+        mocker.patch("app.metrics.db_streamer._result_raw_change_rows", autospec=True), "metric_result_raw_change_rows"
+    )
+    mock_manager.attach_mock(
+        mocker.patch("app.metrics.db_streamer._result_change_counts", autospec=True), "metric_result_change_counts"
+    )
+    mock_manager.attach_mock(
+        mocker.patch("app.metrics.db_streamer._result_applied_upserts", autospec=True), "metric_result_applied_upserts"
+    )
+    mock_manager.attach_mock(
+        mocker.patch("app.metrics.db_streamer._result_write_reduction_factor", autospec=True),
+        "metric_result_write_reduction_factor",
+    )
+
+    db_streamer_loop(
+        app,
+        pipe_fds[0],
+        frozenset(
+            (
+                signal.SIGTERM,
+                signal.SIGINT,
+            )
+        ),
+    )
+
+    assert healthcheck_path.exists()
+
+    return mock_manager
+
+
+def _expand_metric_result_change_counts_calls(
+    counted_inserts, counted_updates, ignored_inserts, ignored_updates, ignored_deletes
+):
+    return (
+        call.metric_result_change_counts.record(
+            counted_inserts,
+            {
+                "db_streamer.iteration.result.changes.operation": "insert",
+                "db_streamer.iteration.result.changes.treatment": "counted",
+            },
+        ),
+        call.metric_result_change_counts.record(
+            counted_updates,
+            {
+                "db_streamer.iteration.result.changes.operation": "update",
+                "db_streamer.iteration.result.changes.treatment": "counted",
+            },
+        ),
+        call.metric_result_change_counts.record(
+            ignored_inserts,
+            {
+                "db_streamer.iteration.result.changes.operation": "insert",
+                "db_streamer.iteration.result.changes.treatment": "ignored",
+            },
+        ),
+        call.metric_result_change_counts.record(
+            ignored_updates,
+            {
+                "db_streamer.iteration.result.changes.operation": "update",
+                "db_streamer.iteration.result.changes.treatment": "ignored",
+            },
+        ),
+        call.metric_result_change_counts.record(
+            ignored_deletes,
+            {
+                "db_streamer.iteration.result.changes.operation": "delete",
+                "db_streamer.iteration.result.changes.treatment": "ignored",
+            },
+        ),
+    )
+
+
+def test_basic(caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker):
     def _inner_side_effect(write_fd):
+        frozen_time.tick(0.01)
         yield LockNotAcquired
 
-        for _ in range(40):
-            yield ProcessNotificationsReplicationSlotChangesResult(
-                change_counter_keys=0,
-                advanced_to_lsn=None,
-                raw_change_rows=0,
-                counted_inserts=0,
-                counted_updates=0,
-                ignored_inserts=0,
-                ignored_updates=0,
-                ignored_deletes=0,
-                applied_upserts=0,
-            )
-
+        frozen_time.tick(0.1)
         os.write(write_fd, bytes((signal.SIGTERM,)))
 
         yield ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=0,
-            advanced_to_lsn="0/E5",
+            advanced_to_lsn="13/E5",
             raw_change_rows=3,
             counted_inserts=0,
             counted_updates=0,
@@ -88,28 +192,42 @@ def test_dummy(caplog, notify_api, notify_app_no_context, healthcheck_path, pipe
             applied_upserts=0,
         )
 
-    mock_manager = mocker.Mock()
+    mock_manager = _common_test_body(
+        _inner_side_effect, caplog, notify_api, healthcheck_path, pipe_fds, frozen_time, mocker
+    )
 
-    mock_manager.attach_mock(
-        mocker.patch(
-            "app.db_streamer.dao_process_notifications_replication_slot_changes",
-            autospec=True,
-            side_effect=_inner_side_effect(pipe_fds[1]),
+    assert caplog.messages == [
+        "Created replication slot 'db_streamer_some_db_name'",
+        "Couldn't acquire advisory lock",
+        "Received terminating signal(s): SIGTERM",
+    ]
+    assert mock_manager.mock_calls == [
+        call.select((pipe_fds[0],), (), (), 0),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
         ),
-        "inner",
-    )
-    mock_manager.attach_mock(mocker.spy(pathlib.PosixPath, "touch"), "touch")
-    mock_manager.attach_mock(
-        mocker.patch("app.db_streamer.select", autospec=True, wraps=_make_select_wrapper(frozen_time)), "select"
-    )
-
-    mock_manager.attach_mock(
-        mocker.patch("app.db_streamer.db").engine.connect.return_value.__enter__.return_value, "connection"
-    )
-    mock_manager.connection.engine.url.database = "some_db_name"
-
-    db_streamer_loop(notify_api, pipe_fds[0], frozenset((signal.SIGTERM, signal.SIGINT,)))
-
-    assert healthcheck_path.exists()
-
-    assert not mock_manager.mock_calls
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_iteration_duration.record(
+            pytest.approx(0.01),
+            {
+                "db_streamer.iteration.outcome": "lock_not_acquired",
+                "error.type": "app.dao.notifications_wal_changes_dao.LockNotAcquired",
+            },
+        ),
+        call.select((pipe_fds[0],), (), (), 1),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(3),
+        call.metric_result_applied_upserts.record(0),
+        *_expand_metric_result_change_counts_calls(0, 0, 2, 0, 0),
+        call.metric_iteration_duration.record(
+            pytest.approx(0.1), {"db_streamer.iteration.outcome": "raw_changes_lt_nchanges"}
+        ),
+        call.select((pipe_fds[0],), (), (), 1),
+    ]
