@@ -172,7 +172,9 @@ def _expand_metric_result_change_counts_calls(
     )
 
 
-def test_basic(caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker):
+def test_fail_lock_one_cycle_then_sigterm(
+    caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
+):
     def _inner_side_effect(write_fd):
         frozen_time.tick(0.01)
         yield LockNotAcquired
