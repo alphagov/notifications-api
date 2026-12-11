@@ -37,7 +37,7 @@ def healthcheck_path(notify_api, tmp_path):
 
 @pytest.fixture
 def frozen_time():
-    # all this achieves is avoiding the whole test body being indented an extra level
+    # this just avoids the whole test body being indented an extra level
     with freeze_time("2025-06-07T08:09:10Z") as f:
         yield f
 
@@ -313,7 +313,7 @@ def test_no_changes_then_some(
             call.metric_iteration_duration.record(_approx1e5(0.1), {"db_streamer.iteration.outcome": "no_raw_changes"}),
             call.select((pipe_fds[0],), (), (), 1),
         ]
-        * 10  # until we transition to 5s timeouts
+        * 10  # cycle repeated until we transition to 5s timeouts
     ) + (
         [
             call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
@@ -328,7 +328,7 @@ def test_no_changes_then_some(
             call.metric_iteration_duration.record(_approx1e5(0.1), {"db_streamer.iteration.outcome": "no_raw_changes"}),
             call.select((pipe_fds[0],), (), (), 5),
         ]
-        * 2
+        * 2  # cycle repeated until we actually receive data
     ) + [
         call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
         call.connection.execute(
