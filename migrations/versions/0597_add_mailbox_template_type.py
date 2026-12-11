@@ -5,8 +5,8 @@ Create Date: 2026-11-06 15:52:53.918548
 from alembic import op
 import sqlalchemy as sa
 
-revision = '0590_add_mailbox_template_type'
-down_revision = '0589_add_mailbox_noti_type'
+revision = '0597_add_mailbox_template_type'
+down_revision = '0596_add_mailbox_noti_type'
 
 
 def upgrade():
