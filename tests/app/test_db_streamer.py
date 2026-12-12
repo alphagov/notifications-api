@@ -430,11 +430,26 @@ def test_loop_non_terminating_signals(
         )
 
         frozen_time.tick(0.15)
-        os.write(write_fd, bytes((signal.SIGINT,)))
+        os.write(write_fd, bytes((signal.SIGSTOP,)))
 
         yield ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=0,
             advanced_to_lsn="13/899",
+            raw_change_rows=0,
+            counted_inserts=0,
+            counted_updates=0,
+            ignored_inserts=0,
+            ignored_updates=0,
+            ignored_deletes=0,
+            applied_upserts=0,
+        )
+
+        frozen_time.tick(0.05)
+        os.write(write_fd, bytes((signal.SIGINT,)))  # end the test
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=0,
+            advanced_to_lsn="13/999",
             raw_change_rows=0,
             counted_inserts=0,
             counted_updates=0,
@@ -450,7 +465,6 @@ def test_loop_non_terminating_signals(
             0,
             2,
             4,
-            6,
         ),
     )
 
@@ -530,4 +544,15 @@ def test_loop_non_terminating_signals(
         *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
         call.metric_iteration_duration.record(_approx1e5(0.15), {"db_streamer.iteration.outcome": "no_raw_changes"}),
         call.select((pipe_fds[0],), (), (), 4),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(0),
+        call.metric_result_applied_upserts.record(0),
+        *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
+        call.metric_iteration_duration.record(_approx1e5(0.05), {"db_streamer.iteration.outcome": "no_raw_changes"}),
+        call.select((pipe_fds[0],), (), (), 4),  # 4 being limit of BACKOFF_SEQUENCE
     ]
