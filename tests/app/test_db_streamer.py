@@ -3,11 +3,11 @@ import os
 import pathlib
 import re
 import signal
+from collections import deque
+from contextlib import nullcontext
 from functools import partial
 from select import select
 from unittest.mock import call
-from contextlib import nullcontext
-from collections import deque
 
 import pytest
 from freezegun import freeze_time
@@ -613,9 +613,11 @@ def test_loop_exceptions(caplog, notify_api, notify_app_no_context, healthcheck_
 
         # this will have an effect *after* the next yield when the following loop iteration tries to ensure the slot
         # exists, then should immediately revert to its old behaviour
-        prev_execute_side_effect = mock_manager._execute_retval_queue.append(TypeError("Something worse happened"))
+        mock_manager._execute_retval_queue.append(TypeError("Something worse happened"))
 
         yield ValueError("Something bad happened")
+
+        frozen_time.tick(0.33)
 
         yield ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=0,
@@ -629,7 +631,11 @@ def test_loop_exceptions(caplog, notify_api, notify_app_no_context, healthcheck_
             applied_upserts=0,
         )
 
+        frozen_time.tick(0.44)
+
         yield SyntaxError("It's happening again")
+
+        frozen_time.tick(0.55)
 
         yield OSError("That's enough")
 
@@ -730,4 +736,48 @@ def test_loop_exceptions(caplog, notify_api, notify_app_no_context, healthcheck_
         ),
         call.select((pipe_fds[0],), (), (), 2),
         call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        # NOTE no `inner` call
+        call.metric_iteration_duration.record(
+            _approx1e5(0),
+            {
+                "db_streamer.iteration.outcome": "exception",
+                "error.type": "builtins.TypeError",
+            },
+        ),
+        call.select((pipe_fds[0],), (), (), 4),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(0),
+        call.metric_result_applied_upserts.record(0),
+        *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
+        call.metric_iteration_duration.record(_approx1e5(0.33), {"db_streamer.iteration.outcome": "no_raw_changes"}),
+        call.select((pipe_fds[0],), (), (), 4),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_iteration_duration.record(
+            _approx1e5(0.44),
+            {
+                "db_streamer.iteration.outcome": "exception",
+                "error.type": "builtins.SyntaxError",
+            },
+        ),
+        call.select((pipe_fds[0],), (), (), 4),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
     ]

@@ -51,6 +51,8 @@ def _interruptible_sleep(
     if readable:
         received_signals = {signal.Signals(n) for n in chain.from_iterable(_read_fd_until_blocks(readable[0], 1024))}
 
+        # a more involved implementation would probably re-enter the `select` for the remaining timeout time
+        # if none of the signals turned out to be interesting
         return received_signals & terminating_signals
     else:
         return frozenset({})
