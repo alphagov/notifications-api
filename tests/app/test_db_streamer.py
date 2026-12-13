@@ -6,6 +6,8 @@ import signal
 from functools import partial
 from select import select
 from unittest.mock import call
+from contextlib import nullcontext
+from collections import deque
 
 import pytest
 from freezegun import freeze_time
@@ -65,7 +67,9 @@ def _make_select_wrapper(frozen_time):
     return select_wrapper
 
 
-def _common_test_body(inner_side_effect, caplog, app, healthcheck_path, pipe_fds, frozen_time, mocker):
+def _common_test_body(
+    inner_side_effect, caplog, app, healthcheck_path, pipe_fds, frozen_time, mocker, context_manager=None
+):
     caplog.set_level(logging.DEBUG, logger="app.db_streamer")
 
     mock_manager = mocker.Mock()
@@ -74,7 +78,7 @@ def _common_test_body(inner_side_effect, caplog, app, healthcheck_path, pipe_fds
         mocker.patch(
             "app.db_streamer.dao_process_notifications_replication_slot_changes",
             autospec=True,
-            side_effect=inner_side_effect(pipe_fds[1]),
+            side_effect=inner_side_effect(pipe_fds[1], mock_manager),
         ),
         "inner",
     )
@@ -83,14 +87,24 @@ def _common_test_body(inner_side_effect, caplog, app, healthcheck_path, pipe_fds
         mocker.patch("app.db_streamer.select", autospec=True, wraps=_make_select_wrapper(frozen_time)), "select"
     )
 
-    slot_created = False
+    mock_manager._slot_created = False
+    mock_manager._execute_retval_queue = deque()
 
     def _execute_side_effect(statement, params):
-        nonlocal slot_created
+        nonlocal mock_manager
+
+        if mock_manager._execute_retval_queue:
+            # this mechanism is needed so we can have a one-off custom behaviour that *immediately*
+            # resets itself or moves on to another behaviour, avoiding getting stuck in a tight loop
+            v = mock_manager._execute_retval_queue.popleft()
+            if isinstance(v, BaseException):
+                raise v
+            return v
+
         if "pg_create_logical_replication_slot" in str(statement):
             r = mocker.Mock()
-            r.all.return_value = () if slot_created else ((params["slot_name"], "12/345"),)
-            slot_created = True
+            r.all.return_value = () if mock_manager._slot_created else ((params["slot_name"], "12/345"),)
+            mock_manager._slot_created = True
             return r
 
         return mocker.DEFAULT
@@ -118,16 +132,17 @@ def _common_test_body(inner_side_effect, caplog, app, healthcheck_path, pipe_fds
         "metric_result_write_reduction_factor",
     )
 
-    db_streamer_loop(
-        app,
-        pipe_fds[0],
-        frozenset(
-            (
-                signal.SIGTERM,
-                signal.SIGINT,
-            )
-        ),
-    )
+    with context_manager if context_manager is not None else nullcontext():
+        db_streamer_loop(
+            app,
+            pipe_fds[0],
+            frozenset(
+                (
+                    signal.SIGTERM,
+                    signal.SIGINT,
+                )
+            ),
+        )
 
     assert healthcheck_path.exists()
 
@@ -179,7 +194,7 @@ def _expand_metric_result_change_counts_calls(
 def test_loop_fail_lock_then_one_cycle(
     caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
 ):
-    def _inner_side_effect(write_fd):
+    def _inner_side_effect(write_fd, mock_manager):
         frozen_time.tick(0.01)
         yield LockNotAcquired
 
@@ -242,7 +257,7 @@ def test_loop_fail_lock_then_one_cycle(
 def test_loop_no_changes_then_plenty(
     caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
 ):
-    def _inner_side_effect(write_fd):
+    def _inner_side_effect(write_fd, mock_manager):
         for _ in range(12):
             frozen_time.tick(0.1)
 
@@ -362,7 +377,7 @@ def test_loop_no_changes_then_plenty(
 def test_loop_non_terminating_signals(
     caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker
 ):
-    def _inner_side_effect(write_fd):
+    def _inner_side_effect(write_fd, mock_manager):
         frozen_time.tick(0.1)
         yield ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=5,
@@ -431,6 +446,7 @@ def test_loop_non_terminating_signals(
 
         frozen_time.tick(0.15)
         os.write(write_fd, bytes((signal.SIGSTOP,)))
+        mock_manager._slot_created = False  # oops someone deleted it
 
         yield ProcessNotificationsReplicationSlotChangesResult(
             change_counter_keys=0,
@@ -474,6 +490,7 @@ def test_loop_non_terminating_signals(
 
     assert caplog.messages == [
         "Created replication slot 'db_streamer_some_db_name'",
+        "Created replication slot 'db_streamer_some_db_name'",  # recreated because of apparent deletion
         "Received terminating signal(s): SIGINT",
     ]
     assert mock_manager.mock_calls == [
@@ -555,4 +572,162 @@ def test_loop_non_terminating_signals(
         *_expand_metric_result_change_counts_calls(0, 0, 0, 0, 0),
         call.metric_iteration_duration.record(_approx1e5(0.05), {"db_streamer.iteration.outcome": "no_raw_changes"}),
         call.select((pipe_fds[0],), (), (), 4),  # 4 being limit of BACKOFF_SEQUENCE
+    ]
+
+
+def test_loop_exceptions(caplog, notify_api, notify_app_no_context, healthcheck_path, pipe_fds, frozen_time, mocker):
+    def _inner_side_effect(write_fd, mock_manager):
+        frozen_time.tick(0.11)
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=1,
+            advanced_to_lsn="13/A0",
+            raw_change_rows=3,
+            counted_inserts=1,
+            counted_updates=0,
+            ignored_inserts=0,
+            ignored_updates=0,
+            ignored_deletes=0,
+            applied_upserts=1,
+        )
+
+        for _ in range(5):
+            frozen_time.tick(0.12)
+            yield LockNotAcquired
+
+        frozen_time.tick(0.13)
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=1,
+            advanced_to_lsn="13/A9",
+            raw_change_rows=30_000,
+            counted_inserts=1,
+            counted_updates=0,
+            ignored_inserts=1,
+            ignored_updates=0,
+            ignored_deletes=0,
+            applied_upserts=1,
+        )
+
+        frozen_time.tick(55)
+
+        # this will have an effect *after* the next yield when the following loop iteration tries to ensure the slot
+        # exists, then should immediately revert to its old behaviour
+        prev_execute_side_effect = mock_manager._execute_retval_queue.append(TypeError("Something worse happened"))
+
+        yield ValueError("Something bad happened")
+
+        yield ProcessNotificationsReplicationSlotChangesResult(
+            change_counter_keys=0,
+            advanced_to_lsn="13/C5",
+            raw_change_rows=0,
+            counted_inserts=0,
+            counted_updates=0,
+            ignored_inserts=0,
+            ignored_updates=0,
+            ignored_deletes=0,
+            applied_upserts=0,
+        )
+
+        yield SyntaxError("It's happening again")
+
+        yield OSError("That's enough")
+
+    mocker.patch(
+        "app.db_streamer.BACKOFF_SEQUENCE",
+        new=(
+            0,
+            2,
+            4,
+        ),
+    )
+    mocker.patch("app.db_streamer.TOPLEVEL_EXCEPTION_LIMIT", new=4)
+
+    mock_manager = _common_test_body(
+        _inner_side_effect,
+        caplog,
+        notify_api,
+        healthcheck_path,
+        pipe_fds,
+        frozen_time,
+        mocker,
+        context_manager=pytest.raises(SystemExit, match="49"),
+    )
+
+    assert caplog.messages == [
+        "Created replication slot 'db_streamer_some_db_name'",
+        "Couldn't acquire advisory lock",
+        "Couldn't acquire advisory lock",
+        "Couldn't acquire advisory lock",
+        "Couldn't acquire advisory lock",
+        "Couldn't acquire advisory lock",
+        "Caught exception ValueError('Something bad happened')",
+        "Caught exception TypeError('Something worse happened')",  # from ensuring the slot exists
+        'Caught exception SyntaxError("It\'s happening again")',
+        'Exiting due to exception OSError("That\'s enough") (TOPLEVEL_EXCEPTION_LIMIT reached)',
+    ]
+    assert mock_manager.mock_calls == [
+        call.select((pipe_fds[0],), (), (), 0),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(3),
+        call.metric_result_applied_upserts.record(1),
+        call.metric_result_write_reduction_factor.record(1),
+        *_expand_metric_result_change_counts_calls(1, 0, 0, 0, 0),
+        call.metric_iteration_duration.record(
+            _approx1e5(0.11), {"db_streamer.iteration.outcome": "raw_changes_lt_nchanges"}
+        ),
+        call.select((pipe_fds[0],), (), (), 2),
+    ] + (
+        [
+            call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+            call.connection.execute(
+                AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+                {"slot_name": "db_streamer_some_db_name"},
+            ),
+            call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+            call.metric_iteration_duration.record(
+                _approx1e5(0.12),
+                {
+                    "db_streamer.iteration.outcome": "lock_not_acquired",
+                    "error.type": "app.dao.notifications_wal_changes_dao.LockNotAcquired",
+                },
+            ),
+            call.select((pipe_fds[0],), (), (), 2),
+        ]
+        * 5
+    ) + [
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_result_raw_change_rows.record(30_000),
+        call.metric_result_applied_upserts.record(1),
+        call.metric_result_write_reduction_factor.record(1),
+        *_expand_metric_result_change_counts_calls(1, 0, 1, 0, 0),
+        call.metric_iteration_duration.record(
+            _approx1e5(0.13), {"db_streamer.iteration.outcome": "raw_changes_ge_nchanges"}
+        ),
+        call.select((pipe_fds[0],), (), (), 0),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
+        call.connection.execute(
+            AnyStringMatching(r".*pg_create_logical_replication_slot.*", flags=re.S, coerce=True),
+            {"slot_name": "db_streamer_some_db_name"},
+        ),
+        call.inner("db_streamer_some_db_name", connection=mock_manager.connection, upto_nchanges=10000),
+        call.metric_iteration_duration.record(
+            _approx1e5(55),
+            {
+                "db_streamer.iteration.outcome": "exception",
+                "error.type": "builtins.ValueError",
+            },
+        ),
+        call.select((pipe_fds[0],), (), (), 2),
+        call.touch(AnyStringMatching(r".*healthcheck\/db_streamer\.healthy", coerce=True)),
     ]

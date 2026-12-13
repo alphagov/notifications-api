@@ -150,7 +150,7 @@ def db_streamer_loop(app: Flask, signal_read_fd: int, terminating_signals: Set[s
             toplevel_exception_count += 1
             if toplevel_exception_count >= TOPLEVEL_EXCEPTION_LIMIT:
                 logger.exception(
-                    "Exiting due to exception %s (TOPLEVEL_EXCEPTION_LIMIT reached)",
+                    "Exiting due to exception %r (TOPLEVEL_EXCEPTION_LIMIT reached)",
                     e,
                     extra={"toplevel_exception_count": toplevel_exception_count},
                 )
