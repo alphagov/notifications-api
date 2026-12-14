@@ -1,4 +1,5 @@
 import json
+import struct
 from collections import Counter
 from datetime import date
 from typing import Any
@@ -82,7 +83,7 @@ def test_acquires_and_releases_advisory_lock(mocker):
     mock_connection.execute.return_value.scalar.return_value = True
     lock_id = 123
 
-    dao_process_notifications_replication_slot_changes(advisory_lock_id=lock_id, connection=mock_connection)
+    dao_process_notifications_replication_slot_changes("slotty", advisory_lock_id=lock_id, connection=mock_connection)
     calls = mock_connection.execute.call_args_list
 
     # Check that the advisory lock was acquired first
@@ -92,6 +93,25 @@ def test_acquires_and_releases_advisory_lock(mocker):
     # Check that the advisory lock was released last
     assert str(calls[-1].args[0]) == "SELECT pg_advisory_unlock(:lock_id)"
     assert calls[-1].args[1] == {"lock_id": lock_id}
+
+
+def test_generates_advisory_lock_id_when_not_specified(mocker):
+    mock_connection = mocker.MagicMock(spec=Connection)
+    mock_connection.execute.return_value.scalar.return_value = True
+
+    dao_process_notifications_replication_slot_changes("slotty", connection=mock_connection)
+    calls = mock_connection.execute.call_args_list
+
+    expected_lock_id = 8317145159417719590
+    assert struct.pack(">q", expected_lock_id)[:4] == b"slot"
+
+    # Check that the advisory lock was acquired first
+    assert str(calls[0].args[0]) == "SELECT pg_try_advisory_lock(:lock_id)"
+    assert calls[0].args[1] == {"lock_id": expected_lock_id}
+
+    # Check that the advisory lock was released last
+    assert str(calls[-1].args[0]) == "SELECT pg_advisory_unlock(:lock_id)"
+    assert calls[-1].args[1] == {"lock_id": expected_lock_id}
 
 
 def test_when_lock_acquisition_fails_returns_without_processing(mocker):
@@ -106,7 +126,9 @@ def test_when_lock_acquisition_fails_returns_without_processing(mocker):
     lock_id = 4455
 
     with pytest.raises(LockNotAcquired):
-        dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=lock_id)
+        dao_process_notifications_replication_slot_changes(
+            "slotty", connection=mock_connection, advisory_lock_id=lock_id
+        )
 
     assert mock_connection.mock_calls == [
         mocker.call.execute(
@@ -751,8 +773,8 @@ def test_peek_call_uses_expected_arguments(mocker):
 
     with pytest.raises(RuntimeError, match="That's enough"):
         dao_process_notifications_replication_slot_changes(
+            "slotty",
             connection=mock_connection,
-            slot_name="slotty",
             upto_nchanges=201,
             insert_table_names={TableName("public", "foo"), TableName("public", "bar")},
             update_table_names={TableName("public", "foo"), TableName("special", "foo")},
@@ -799,9 +821,9 @@ def test_raises_if_changes_but_no_lsn_returned_by_build_change_counter(mocker):
 
     with pytest.raises(
         ValueError,
-        match=r"No advanceable_lsn found .* replication slot notify_wal2json_slot will not be advanced",
+        match=r"No advanceable_lsn found .* replication slot slotty will not be advanced",
     ):
-        dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        dao_process_notifications_replication_slot_changes("slotty", connection=mock_connection, advisory_lock_id=77)
 
     assert mock_connection.rollback.mock_calls == [mocker.call()]
     assert not mock_upsert.mock_calls
@@ -816,7 +838,9 @@ def test_does_not_raise_when_no_changes_or_lsn_returned(mocker):
     mock_connection = mocker.MagicMock(spec=Connection)
     mock_connection.execute.return_value.scalar.return_value = True
 
-    result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+    result = dao_process_notifications_replication_slot_changes(
+        "slotty", connection=mock_connection, advisory_lock_id=77
+    )
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
         change_counter_keys=0,
@@ -1030,7 +1054,7 @@ def test_exact_behaviour_when_upsert_fails(mocker):
     manager.attach_mock(mock_connection, "connection")
 
     with Flask(__name__).app_context(), pytest.raises(RuntimeError, match="upsert failed"):
-        dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        dao_process_notifications_replication_slot_changes("slotty", connection=mock_connection, advisory_lock_id=77)
 
     assert manager.mock_calls == [
         mocker.call.connection.execute(
@@ -1089,7 +1113,7 @@ def test_does_not_advance_replication_slot_when_upsert_fails(mocker, caplog):
     mock_connection = mocker.MagicMock(spec=Connection)
 
     with Flask(__name__).app_context(), pytest.raises(RuntimeError, match="upsert failed"):
-        dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        dao_process_notifications_replication_slot_changes("slotty", connection=mock_connection, advisory_lock_id=77)
 
     assert not mock_advance.mock_calls
     assert mock_unlock.mock_calls == [mocker.call(mock_connection, 77)]
@@ -1150,7 +1174,7 @@ def test_rolls_back_session_when_processing_fails(mocker):
     mock_connection = mocker.MagicMock(spec=Connection)
 
     with Flask(__name__).app_context(), pytest.raises(RuntimeError, match="query failed"):
-        dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        dao_process_notifications_replication_slot_changes("slotty", connection=mock_connection, advisory_lock_id=77)
 
     assert mock_connection.rollback.mock_calls == [mocker.call()]
 
@@ -1181,7 +1205,9 @@ def test_returns_summary_of_processed_changes(mocker):
     mock_connection = mocker.MagicMock(spec=Connection)
 
     with Flask(__name__).app_context():
-        result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        result = dao_process_notifications_replication_slot_changes(
+            "slotty", connection=mock_connection, advisory_lock_id=77
+        )
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
         change_counter_keys=2,
@@ -1228,7 +1254,9 @@ def test_ignores_inserts_on_notification_history_table(mocker):
     mock_connection = mocker.MagicMock(spec=Connection)
 
     with Flask(__name__).app_context():
-        result = dao_process_notifications_replication_slot_changes(connection=mock_connection, advisory_lock_id=77)
+        result = dao_process_notifications_replication_slot_changes(
+            "slotty", connection=mock_connection, advisory_lock_id=77
+        )
 
     assert result == ProcessNotificationsReplicationSlotChangesResult(
         change_counter_keys=0,
@@ -1243,4 +1271,4 @@ def test_ignores_inserts_on_notification_history_table(mocker):
     )
 
     assert not upsert.mock_calls
-    assert advance.mock_calls == [mocker.call(mock_connection, "0/E5", slot_name=dao.REPLICATION_SLOT_NAME)]
+    assert advance.mock_calls == [mocker.call(mock_connection, "0/E5", slot_name="slotty")]

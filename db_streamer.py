@@ -13,6 +13,8 @@ from typing import Final
 from flask import Flask, current_app
 from notifications_utils.semconv import set_service_instance_id
 from opentelemetry.instrumentation import auto_instrumentation
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from app import create_app, db
 from app.dao.notifications_wal_changes_dao import (
@@ -64,6 +66,30 @@ def _report_healthy() -> None:
     healthcheck_file.touch()
 
 
+def _get_slot_name(connection: Connection) -> str:
+    # including database name in slot name to avoid collisions - slot names are cluster-global in postgres
+    return f"db_streamer_{connection.engine.url.database}"
+
+
+def _ensure_slot_exists(connection: Connection, slot_name: str) -> None:
+    result = connection.execute(
+        text(
+            """
+            SELECT pg_create_logical_replication_slot(:slot_name, 'wal2json')
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM pg_replication_slots
+                WHERE slot_name = :slot_name
+            )
+            """
+        ),
+        {"slot_name": slot_name},
+    ).all()
+    if result:
+        extra = {"slot_name": result[0][0], "start_lsn": result[0][1]}
+        logger.info("Created replication slot %(slot_name)r", extra, extra=extra)
+
+
 def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
     toplevel_exception_count: int = 0
     backoff_index: int = 0
@@ -81,8 +107,13 @@ def db_streamer_loop(app: Flask, signal_read_fd: int) -> None:
             with app.app_context(), db.engine.connect() as connection:
                 _report_healthy()  # we've managed to enter the app context and check out a connection at least
 
+                slot_name = _get_slot_name(connection)
+
+                _ensure_slot_exists(connection, slot_name)
+
                 try:
                     result = dao_process_notifications_replication_slot_changes(
+                        slot_name,
                         connection=connection,
                         upto_nchanges=REPLICATION_SLOT_UPTO_NCHANGES,
                     )
