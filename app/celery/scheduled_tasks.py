@@ -39,6 +39,7 @@ from app.constants import (
     JOB_STATUS_IN_PROGRESS,
     JOB_STATUS_PENDING,
     KEY_TYPE_NORMAL,
+    REMINDER_OBJECT_USER,
     SMS_TYPE,
     CacheKeys,
 )
@@ -75,6 +76,10 @@ from app.dao.provider_details_dao import (
     dao_adjust_provider_priority_back_to_resting_points,
     dao_reduce_sms_provider_priority,
     get_provider_details_by_notification_type,
+)
+from app.dao.reminders_dao import (
+    dao_create_reminder,
+    dao_create_reminder_to_user_to_notification,
 )
 from app.dao.services_dao import (
     dao_fetch_service_by_id,
@@ -953,8 +958,10 @@ def weekly_user_research_email(self):
 @notify_celery.task(bind=True, name="quarterly-manage-settings-email")
 def quarterly_manage_settings_email(self):
     """
-    Runs at the start of each quarter and emails active users with the manage settings permission, listing the
-    live services they should check still have the right people able to manage settings.
+    Runs daily and emails a limited number of active users with the manage settings permission, listing the
+    live services they should check still have the right people able to manage settings. Each user is emailed
+    at most once per calendar quarter (tracked in the reminders table), so the emails are staggered over
+    several days until everyone has been contacted.
     """
     if not current_app.should_send_quarterly_manage_settings_email:
         current_app.logger.info(
@@ -968,7 +975,11 @@ def quarterly_manage_settings_email(self):
     notify_service = dao_fetch_service_by_id(current_app.config["NOTIFY_SERVICE_ID"])
 
     now = datetime.utcnow()
-    services_by_user = dao_fetch_users_to_prompt_to_review_manage_settings(now)
+    services_by_user = dao_fetch_users_to_prompt_to_review_manage_settings(
+        now,
+        template.id,
+        limit=current_app.config["QUARTERLY_MANAGE_SETTINGS_EMAIL_DAILY_LIMIT"],
+    )
     sign_in_deadline = (now + timedelta(days=30)).strftime("%-d %B %Y")
 
     extra = {"user_count": len(services_by_user)}
@@ -989,6 +1000,15 @@ def quarterly_manage_settings_email(self):
             api_key_id=None,
             key_type=KEY_TYPE_NORMAL,
             reply_to_text=notify_service.get_default_reply_to_email_address(),
+        )
+        reminder = dao_create_reminder(
+            object_type=REMINDER_OBJECT_USER,
+            object_id=user.id,
+            template_id=template.id,
+            sent_at=now,
+        )
+        dao_create_reminder_to_user_to_notification(
+            reminder_id=reminder.id, user_id=user.id, notification_id=saved_notification.id
         )
         send_notification_to_queue(saved_notification, queue=QueueNames.NOTIFY)
 

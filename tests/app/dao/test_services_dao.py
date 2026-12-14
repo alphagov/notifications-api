@@ -17,6 +17,7 @@ from app.constants import (
     KEY_TYPE_TEAM,
     KEY_TYPE_TEST,
     LETTER_TYPE,
+    REMINDER_OBJECT_USER,
     SMS_TYPE,
 )
 from app.dao.inbound_numbers_dao import (
@@ -25,6 +26,7 @@ from app.dao.inbound_numbers_dao import (
     dao_set_inbound_number_to_service,
 )
 from app.dao.organisation_dao import dao_add_service_to_organisation
+from app.dao.reminders_dao import dao_create_reminder
 from app.dao.service_permissions_dao import (
     dao_add_service_permission,
     dao_remove_service_permission,
@@ -1179,6 +1181,9 @@ def test_dao_fetch_active_users_with_manage_settings_for_service(notify_db_sessi
     assert {user.id for user in users} == {active_user.id, active_user_2.id}
 
 
+QUARTERLY_TEMPLATE_ID = uuid.uuid4()
+
+
 def _create_sending_service(name, holders, *, sent_date=datetime(2026, 12, 1), key_type=KEY_TYPE_NORMAL, **kwargs):
     service = create_service(service_name=name, user=holders[0], **kwargs)
     for holder in holders[1:]:
@@ -1197,7 +1202,7 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_includes_sole_holde
     _create_sending_service("Recent", [recent])
     _create_sending_service("Never", [never])
 
-    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
     assert {user.email_address: names for user, names in result.items()} == {
         "recent@foo.com": ["Recent"],
@@ -1213,7 +1218,7 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_includes_all_holder
     never = create_user(email="never@foo.com", logged_in_at=None)
     _create_sending_service("Dormant", [old, never])
 
-    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
     assert {user.email_address for user in result} == {"old@foo.com", "never@foo.com"}
 
@@ -1233,7 +1238,7 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_nine_month_boundary
     other = create_user(email="other@foo.com", logged_in_at=datetime(2025, 1, 1))
     _create_sending_service("Service", [holder, other])
 
-    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
     assert bool(result) is expected_included
 
@@ -1255,7 +1260,7 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_excludes_ineligible
     holder = create_user(email="holder@foo.com", logged_in_at=None)
     _create_sending_service("Service", [holder], sent_date=sent_date, key_type=key_type, **service_kwargs)
 
-    assert not dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    assert not dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
 
 @freeze_time("2027-01-01 09:00")
@@ -1268,7 +1273,7 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_ignores_inactive_an
     template_only = create_user(email="templates@foo.com", logged_in_at=datetime(2026, 12, 25))
     dao_add_user_to_service(service, template_only, [Permission(permission="manage_templates")])
 
-    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
     # the inactive holder's recent sign-in doesn't count and they are not emailed
     assert {user.email_address for user in result} == {"active@foo.com"}
@@ -1281,9 +1286,50 @@ def test_dao_fetch_users_to_prompt_to_review_manage_settings_groups_service_name
     _create_sending_service("A service", [holder])
     create_ft_notification_status(datetime(2026, 11, 1), service=Service.query.filter_by(name="A service").one())
 
-    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow())
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID)
 
     assert list(result.values()) == [["A service", "B service"]]
+
+
+@freeze_time("2027-02-15 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_excludes_users_reminded_this_quarter(
+    notify_db_session, sample_email_template
+):
+    reminded = create_user(email="a-reminded@foo.com", logged_in_at=None)
+    reminded_last_quarter = create_user(email="b-last-quarter@foo.com", logged_in_at=None)
+    not_reminded = create_user(email="c-not-reminded@foo.com", logged_in_at=None)
+    reminded_other_template = create_user(email="d-other-template@foo.com", logged_in_at=None)
+    other_template = create_template(sample_email_template.service, template_type="email", template_name="other")
+    for holder in (reminded, reminded_last_quarter, not_reminded, reminded_other_template):
+        _create_sending_service(f"Service {holder.email_address}", [holder], sent_date=datetime(2027, 1, 20))
+
+    dao_create_reminder(REMINDER_OBJECT_USER, reminded.id, sample_email_template.id, datetime(2027, 1, 1))
+    dao_create_reminder(
+        REMINDER_OBJECT_USER, reminded_last_quarter.id, sample_email_template.id, datetime(2026, 12, 31)
+    )
+    dao_create_reminder(REMINDER_OBJECT_USER, reminded_other_template.id, other_template.id, datetime(2027, 1, 2))
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), sample_email_template.id)
+
+    assert [user.email_address for user in result] == [
+        "b-last-quarter@foo.com",
+        "c-not-reminded@foo.com",
+        "d-other-template@foo.com",
+    ]
+
+
+@freeze_time("2027-01-01 09:00")
+def test_dao_fetch_users_to_prompt_to_review_manage_settings_limits_number_of_users(notify_db_session):
+    holders = [create_user(email=f"user{i}@foo.com", logged_in_at=None) for i in range(3)]
+    service_a = _create_sending_service("Service A", holders[:2])
+    dao_add_user_to_service(service_a, holders[2], [Permission(permission="manage_settings")])
+
+    result = dao_fetch_users_to_prompt_to_review_manage_settings(datetime.utcnow(), QUARTERLY_TEMPLATE_ID, limit=2)
+
+    assert {user.email_address: names for user, names in result.items()} == {
+        "user0@foo.com": ["Service A"],
+        "user1@foo.com": ["Service A"],
+    }
 
 
 def test_dao_fetch_service_by_inbound_number_with_inbound_number(notify_db_session):

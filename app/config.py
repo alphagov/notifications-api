@@ -287,6 +287,7 @@ class Config:
     USER_RESEARCH_EMAIL_FOR_NEW_USERS_TEMPLATE_ID = "55bcb671-4924-46c5-a00d-1a9d48458008"
     SERVICE_JOIN_REQUEST_APPROVED_TEMPLATE_ID = "4d8ee728-100e-4f0e-8793-5638cfa4ffa4"
     MANAGE_SETTINGS_QUARTERLY_REVIEW_TEMPLATE_ID = "3307d7cf-90c3-4c22-ad2c-c6f1f50cb289"
+    QUARTERLY_MANAGE_SETTINGS_EMAIL_DAILY_LIMIT = 250
     # we only need real email in Live environment (production)
     DVLA_EMAIL_ADDRESSES = json.loads(os.environ.get("DVLA_EMAIL_ADDRESSES", "[]"))
     NOTIFY_SUPPORT_EMAIL_ADDRESS = "gov-uk-notify-support@digital.cabinet-office.gov.uk"
@@ -519,10 +520,10 @@ class Config:
                 "schedule": crontab(hour=10, minute=0, day_of_week="wed"),
                 "options": {"queue": QueueNames.PERIODIC},
             },
-            # first day of each quarter
+            # runs daily and sends to a limited number of users who haven't yet been emailed this quarter
             "quarterly-manage-settings-email": {
                 "task": "quarterly-manage-settings-email",
-                "schedule": crontab(hour=9, minute=0, day_of_month=1, month_of_year="1,4,7,10"),
+                "schedule": crontab(hour=9, minute=0),
                 "options": {"queue": QueueNames.PERIODIC},
             },
             "archive-pending-files": {

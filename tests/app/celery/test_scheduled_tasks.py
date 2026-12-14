@@ -71,7 +71,7 @@ from app.dao.annual_billing_dao import set_default_free_allowance_for_service
 from app.dao.jobs_dao import dao_get_job_by_id
 from app.dao.notifications_dao import BandedSlowProviderDeliveryReport, SlowProviderDeliveryReport
 from app.dao.template_email_files_dao import dao_get_template_email_file_by_id
-from app.models import Event, InboundNumber, Notification
+from app.models import Event, InboundNumber, Notification, Reminder, ReminderToUserToNotification
 from tests.app import load_example_csv
 from tests.app.db import (
     create_email_branding,
@@ -2295,6 +2295,43 @@ def test_quarterly_manage_settings_email(
         "service names": ["Service 1", "Service 2"],
         "date": "31 January 2027",
     }
+
+    reminder = Reminder.query.one()
+    assert reminder.object_type == "user"
+    assert reminder.object_id == holder.id
+    assert reminder.template_id == manage_settings_quarterly_review_template.id
+    link = ReminderToUserToNotification.query.one()
+    assert (link.reminder_id, link.user_id, link.notification_id) == (reminder.id, holder.id, notification.id)
+
+
+def test_quarterly_manage_settings_email_is_staggered_and_sent_once_per_quarter(
+    notify_api, manage_settings_quarterly_review_template, notify_db_session, mocker
+):
+    mocker.patch("app.celery.scheduled_tasks.send_notification_to_queue")
+    for i in range(3):
+        user = create_user(email=f"user{i}@gov.uk", logged_in_at=None)
+        service = create_service(service_name=f"Service {i}", user=user)
+        create_ft_notification_status(date(2026, 12, 1), service=service)
+
+    def run_on(day):
+        with freeze_time(day), set_config(notify_api, "QUARTERLY_MANAGE_SETTINGS_EMAIL_ENABLED", True):
+            with set_config(notify_api, "QUARTERLY_MANAGE_SETTINGS_EMAIL_DAILY_LIMIT", 2):
+                quarterly_manage_settings_email()
+
+    def recipients():
+        return sorted(n.to for n in Notification.query.all())
+
+    run_on("2027-01-01T09:00:00")
+    assert recipients() == ["user0@gov.uk", "user1@gov.uk"]
+
+    run_on("2027-01-02T09:00:00")
+    assert recipients() == ["user0@gov.uk", "user1@gov.uk", "user2@gov.uk"]
+
+    run_on("2027-01-03T09:00:00")
+    assert len(recipients()) == 3
+
+    run_on("2027-04-01T09:00:00")
+    assert len(recipients()) == 5
 
 
 def test_quarterly_manage_settings_email_skips_environments_with_setting_disabled(
