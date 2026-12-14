@@ -785,6 +785,173 @@ def test_post_email_notification_sanitise_content_for_selected_personalisation(
 
 
 @pytest.mark.parametrize(
+    "placeholder_value, expected_status, expected_unsanitised, expected_sanitised, expected_response_dict",
+    (
+        (
+            42,
+            201,
+            "42",
+            "42",
+            {},
+        ),
+        (
+            3.14,
+            201,
+            "3.14",
+            "3\\.14",
+            {
+                "First_Name": {
+                    "sanitised": "3\\.14",
+                    "unsanitised": 3.14,
+                }
+            },
+        ),
+        (
+            True,
+            201,
+            "True",
+            "True",
+            {},
+        ),
+        pytest.param(
+            # None counts as missing personalisation
+            None,
+            400,
+            "N/A",
+            "N/A",
+            {"N": "A"},
+        ),
+        (
+            {"key": "value"},
+            201,
+            "{'key': 'value'}",
+            "\\{'key': 'value'\\}",
+            {
+                "First_Name": {
+                    "sanitised": "\\{'key': 'value'\\}",
+                    "unsanitised": {"key": "value"},
+                }
+            },
+        ),
+        (
+            ["item one", "item two"],
+            201,
+            "* item one\n* item two\n",
+            "* item one\n* item two\n",
+            {},
+        ),
+        (
+            ["item one [naughty]", "item two, nice"],
+            201,
+            "* item one [naughty]\n* item two, nice\n",
+            "* item one \\[naughty\\]\n* item two, nice\n",
+            {
+                "First_Name": {
+                    "sanitised": ["item one \\[naughty\\]", "item two, nice"],
+                    "unsanitised": ["item one [naughty]", "item two, nice"],
+                }
+            },
+        ),
+        (
+            ["that’s not", ["honey", ["you’re eating", ["recursion []"]]]],
+            201,
+            "* that’s not\n* ['honey', ['you’re eating', ['recursion []']]]\n",
+            "* that\u2019s not\n* \\['honey', \\['you\u2019re eating', \\['recursion \\[\\]'\\]\\]\\]\n",
+            {
+                "First_Name": {
+                    "sanitised": [
+                        "that’s not",
+                        "\\['honey', \\['you’re eating', \\['recursion \\[\\]'\\]\\]\\]",
+                    ],
+                    "unsanitised": [
+                        "that’s not",
+                        [
+                            "honey",
+                            [
+                                "you’re eating",
+                                [
+                                    "recursion []",
+                                ],
+                            ],
+                        ],
+                    ],
+                }
+            },
+        ),
+        (
+            [None, None],
+            201,
+            # Existing behaviour is to filter `None` from the list, so the they do not
+            # appear in the content of the email
+            "",
+            "",
+            {},
+        ),
+        (
+            [None, None, "# not none"],
+            201,
+            "",
+            "",
+            {
+                "First_Name": {
+                    # Even though we filter the `None`s from the content, they still need
+                    # to appear here to accurately represent the data the user gave us
+                    "sanitised": [None, None, "\\# not none"],
+                    "unsanitised": [None, None, "# not none"],
+                }
+            },
+        ),
+    ),
+)
+@pytest.mark.parametrize(
+    "sanitise_content_for",
+    (
+        [],
+        ["first name"],
+    ),
+)
+def test_post_email_notification_sanitise_content_for_non_string_personalisation(
+    api_client_request,
+    sample_email_template_with_distinct_placeholders,
+    mocker,
+    placeholder_value,
+    expected_status,
+    expected_unsanitised,
+    expected_sanitised,
+    sanitise_content_for,
+    expected_response_dict,
+):
+    mocker.patch("app.celery.provider_tasks.deliver_email.apply_async")
+    data = {
+        "email_address": "amala@example.com",
+        "template_id": sample_email_template_with_distinct_placeholders.id,
+        "personalisation": {
+            "First_Name": placeholder_value,
+            "link": "https://example.gov.uk",
+        },
+        "sanitise_content_for": sanitise_content_for,
+    }
+
+    response = api_client_request.post(
+        sample_email_template_with_distinct_placeholders.service_id,
+        "v2_notifications.post_notification",
+        notification_type="email",
+        _data=data,
+        _expected_status=expected_status,
+    )
+
+    if expected_status > 299:
+        return
+
+    if sanitise_content_for:
+        assert response["sanitised_content"] == expected_response_dict
+        assert expected_sanitised in Notification.query.one().content
+    else:
+        assert response["sanitised_content"] == {}
+        assert expected_unsanitised in Notification.query.one().content
+
+
+@pytest.mark.parametrize(
     "template_type, recipient_dict, has_sanitised_content",
     (
         ("email", {"email_address": "amala@example.com"}, True),

@@ -3,10 +3,12 @@ import functools
 import re
 import uuid
 from datetime import datetime
+from typing import overload
 
 from flask import abort, current_app, jsonify, request
 from notifications_utils.formatters import url
 from notifications_utils.insensitive_dict import InsensitiveSet
+from notifications_utils.json import StrictJsonType
 
 from app import (
     api_user,
@@ -176,7 +178,25 @@ def _prepare_personalisation_for_post_notification(personalisation, sanitise_con
     }
 
 
-def sanitise_personalisation_item(value):
+@overload
+def sanitise_personalisation_item(value: None) -> None: ...
+
+
+@overload
+def sanitise_personalisation_item(value: str) -> str: ...
+
+
+@overload
+def sanitise_personalisation_item(value: list[StrictJsonType]) -> list[str | None]: ...
+
+
+def sanitise_personalisation_item(value: StrictJsonType | list[StrictJsonType]) -> str | None | list[str | None]:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [None if item is None else sanitise_personalisation_item(str(item)) for item in value]
+    if not isinstance(value, str):
+        value = str(value)
     value = _find_and_sanitise_urls(value)
     sanitised_value = _escape_markdown_characters(value)
 
@@ -208,7 +228,7 @@ def _get_sanitised_content(unsanitised_personalisation, personalisation):
         "sanitised_content": {
             key: {"unsanitised": unsanitised_personalisation[key], "sanitised": personalisation[key]}
             for key, value in personalisation.items()
-            if personalisation[key] != unsanitised_personalisation[key]
+            if str(personalisation[key]) != str(unsanitised_personalisation[key])
         }
     }
 
