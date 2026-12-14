@@ -1,5 +1,8 @@
+from collections import defaultdict
 from datetime import date, datetime, timedelta
+from uuid import UUID
 
+from dateutil.relativedelta import relativedelta
 from flask import current_app
 from sqlalchemy import Float, cast
 from sqlalchemy.orm import Session, joinedload, scoped_session
@@ -18,6 +21,7 @@ from app.constants import (
     NON_CROWN_ORGANISATION_TYPES,
     NOTIFICATION_PERMANENT_FAILURE,
     ORG_TYPE_NHS_NOTIFY,
+    REMINDER_OBJECT_USER,
     SMS_TYPE,
 )
 from app.dao.dao_utils import VersionOptions, autocommit, version_class
@@ -25,6 +29,7 @@ from app.dao.date_util import get_current_financial_year
 from app.dao.email_branding_dao import dao_get_email_branding_by_name
 from app.dao.letter_branding_dao import dao_get_letter_branding_by_name
 from app.dao.organisation_dao import dao_get_organisation_by_email_address
+from app.dao.reminders_dao import get_quarter_start
 from app.dao.service_sms_sender_dao import insert_service_sms_sender
 from app.dao.service_user_dao import dao_get_service_user
 from app.dao.template_folder_dao import dao_get_valid_template_folders_by_id
@@ -33,6 +38,7 @@ from app.models import (
     ApiKey,
     ApiKeyUsage,
     FactBilling,
+    FactNotificationStatus,
     InboundNumber,
     InboundSms,
     InboundSmsHistory,
@@ -42,6 +48,7 @@ from app.models import (
     NotificationHistory,
     Organisation,
     Permission,
+    Reminder,
     Service,
     ServiceCallbackApi,
     ServiceContactList,
@@ -514,6 +521,100 @@ def dao_fetch_active_users_with_manage_settings_for_service(service_id):
         )
         .all()
     )
+
+
+def dao_fetch_users_to_prompt_to_review_manage_settings(
+    now: datetime, template_id: UUID | str, limit: int | None = None
+) -> dict[User, list[str]]:
+    """
+    Returns active users with the manage settings permission, mapped to the names of the services they
+    should be prompted to review. A service qualifies if it is live, active, has sent non-test notifications
+    in the last year and either has a single active user with the permission, or none of the active users
+    with the permission have signed in during the last 9 months.
+
+    Users already sent `template_id` as a reminder this calendar quarter are excluded, and at most `limit`
+    users (ordered by email address) are returned.
+    """
+
+    # Services that have sent non-test notifications in the last year
+    sending_service_ids = (
+        db.session.query(FactNotificationStatus.service_id)
+        .filter(
+            FactNotificationStatus.bst_date >= now.date() - timedelta(days=365),
+            FactNotificationStatus.key_type != KEY_TYPE_TEST,
+        )
+        .distinct()
+    )
+
+    # Services that are live, active, and not restricted
+    # and have the manage settings permission for active users
+    services_needing_review = (
+        db.session.query(Permission.service_id)
+        .join(User, User.id == Permission.user_id)
+        .join(Service, Service.id == Permission.service_id)
+        .filter(
+            Permission.permission == MANAGE_SETTINGS,
+            User.state == "active",
+            Service.active,
+            Service.restricted.is_(False),
+            Service.id.in_(sending_service_ids),
+        )
+        .group_by(Permission.service_id)
+        .having(
+            (func.count(func.distinct(User.id)) == 1)
+            | (func.max(User.logged_in_at).is_(None))
+            | (func.max(User.logged_in_at) < now - relativedelta(months=9))
+        )
+    )
+
+    # Users who have already been sent this template as a reminder in the current quarter
+    users_already_reminded = db.session.query(Reminder.object_id).filter(
+        Reminder.object_type == REMINDER_OBJECT_USER,
+        Reminder.template_id == template_id,
+        Reminder.sent_at >= get_quarter_start(now),
+    )
+
+    users_to_prompt = (
+        db.session.query(User.id)
+        .join(Permission, Permission.user_id == User.id)
+        .filter(
+            Permission.permission == MANAGE_SETTINGS,
+            User.state == "active",
+            Permission.service_id.in_(services_needing_review),
+            User.id.not_in(users_already_reminded),
+        )
+        .group_by(User.id, User.email_address)
+        .order_by(User.email_address)
+    )
+    if limit is not None:
+        users_to_prompt = users_to_prompt.limit(limit)
+
+    # Fetch those users with the services needing review
+    rows = (
+        db.session.query(User, Service.name)
+        .join(Permission, Permission.user_id == User.id)
+        .join(Service, Service.id == Permission.service_id)
+        .filter(
+            Permission.permission == MANAGE_SETTINGS,
+            Permission.service_id.in_(services_needing_review),
+            User.id.in_(users_to_prompt.subquery()),
+        )
+        .order_by(User.email_address, Service.name)
+        .distinct()
+        .all()
+    )
+
+    # Prepare a dictionary mapping users to the services they need to review
+    # Example:
+    # {
+    #     <User object>: ["Service 1", "Service 2"],
+    #     <User object>: ["Service 3"],
+    # }
+    services_by_user = defaultdict(list)
+    for user, service_name in rows:
+        services_by_user[user].append(service_name)
+
+    return services_by_user
 
 
 @retryable_query()

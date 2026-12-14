@@ -1030,6 +1030,68 @@ def user_research_email_for_new_users_template(notify_service):
 
 
 @pytest.fixture(scope="function")
+def manage_settings_quarterly_review_template(notify_service):
+    template_content = textwrap.dedent(
+        """\
+        Hi ((name))
+
+        # It’s time to check your team members
+
+        You have the ‘manage settings, team and usage’ permission for the following GOV.UK Notify service(s):
+
+        ^ ((service names))
+
+        This means you’re responsible for keeping your team members up to date.
+
+        ## What you need to do
+
+        1. Sign in to GOV.UK Notify before ((date)).
+        1. Go to the ‘Team members’ page for each of your services.
+        1. Remove any team members who should no longer have access to your service.
+        1. Check and update the details for team members with the ‘manage settings’ permission.
+
+        Team members with the ‘manage settings’ permission must sign in at least once every 12 months.
+
+        ## If you do not sign in by ((date))
+
+        We will send you a reminder email.
+
+        If you do not keep your team members up to date:
+
+        * your service(s) could become a security risk
+        * your team members may lose access to their Notify account
+        * you will be in breach of our [terms of use](https://www.notifications.service.gov.uk/terms-of-use)
+
+        ## If you have left your service(s)
+
+        Please ask a team member with the ‘manage settings’ permission to remove you.
+
+        Kind regards
+
+        GOV.​UK Notify
+        https://www.gov.uk/notify
+
+        ---
+
+        We sent you this email because you have a GOV.​UK Notify account.
+
+        You cannot unsubscribe from emails like this one.
+
+        [Contact us](https://www.notifications.service.gov.uk/support) if you need to delete your account.
+        """
+    )
+
+    return create_custom_template(
+        service=notify_service,
+        user=notify_service.users[0],
+        template_config_name="MANAGE_SETTINGS_QUARTERLY_REVIEW_TEMPLATE_ID",
+        content=template_content,
+        subject="You need to sign in and check your team members",
+        template_type="email",
+    )
+
+
+@pytest.fixture(scope="function")
 def service_join_request_approved_template(notify_service):
     content = (
         """
