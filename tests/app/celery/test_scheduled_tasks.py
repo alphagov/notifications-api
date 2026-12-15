@@ -77,9 +77,9 @@ from app.dao.template_email_files_dao import dao_get_template_email_file_by_id
 from app.models import Event, InboundNumber, Notification, Permission
 from tests.app import load_example_csv
 from tests.app.db import (
+    create_api_key,
     create_email_branding,
     create_job,
-    create_api_key,
     create_notification,
     create_organisation,
     create_service,
@@ -2482,13 +2482,13 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     )
     # key 1 - outdated
     with freeze_time("2025-04-13 16:10:00"):
-        key_1 = create_api_key(service=service_1, key_name="key 1 - outdated", created_at=datetime.utcnow())
+        key_1 = create_api_key(service=service_1, key_name="key 1 - outdated")
     # key 2 - fresh
     with freeze_time("2026-04-13 16:10:00"):
-        key_2 = create_api_key(service=service_1, key_name="key 2 - fresh", created_at=datetime.utcnow())
+        key_2 = create_api_key(service=service_1, key_name="key 2 - fresh")
     # key 3 - outdated
     with freeze_time("2025-12-13 16:10:00"):
-        key_3 = create_api_key(service=service_1, key_name="key 3 - outdated", created_at=datetime.utcnow())
+        key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
 
     # service 2
     service_2 = create_service(service_name="Service 2", organisation=orgsanisation_1)
@@ -2507,7 +2507,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     )
     # key 4 - outdated
     with freeze_time("2025-04-13 16:10:00"):
-        key_4 = create_api_key(service=service_2, key_name="key 4 - outdated", created_at=datetime.utcnow())
+        key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
 
     # service 3
     service_3 = create_service(service_name="Service 3", organisation=orgsanisation_1)
@@ -2530,7 +2530,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     )
     # outdated key - 5
     with freeze_time("2025-04-13 16:10:00"):
-        key_5 = create_api_key(service=service_4, key_name="key 5 - outdated", created_at=datetime.utcnow())
+        key_5 = create_api_key(service=service_4, key_name="key 5 - outdated")
 
     # org 2 - out of scope
     orgsanisation_2 = create_organisation(name="Organisation 2")
@@ -2545,7 +2545,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     )
     # key 6 - outdated
     with freeze_time("2025-04-12 16:10:00"):
-        key_6 = create_api_key(service=service_5, key_name="key 6 - outdated", created_at=datetime.utcnow())
+        key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
 
     list_of_users_to_remind = scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id=orgsanisation_1.id)
 
