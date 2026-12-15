@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 import freezegun
 import pytest
 import sqlalchemy
+from flask import current_app, has_app_context
+from flask.globals import _cv_app
 from sqlalchemy import delete, text
 
 from app import create_app, db, reset_memos
@@ -50,13 +52,7 @@ def notify_api():
             if error_handlers[None] == []:
                 error_handlers.pop(None)
 
-    ctx = app.app_context()
-    ctx.push()
-
-    yield app
-
-    ctx.pop()
-    reset_memos()
+    return app
 
 
 @pytest.fixture(scope="function")
@@ -82,85 +78,136 @@ def create_test_db(database_uri):
         postgres_db.dispose()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _notify_db(notify_api, worker_id):
-    """
-    Manages the connection to the database. Generally this shouldn't be used, instead you should use the
-    `notify_db_session` fixture which also cleans up any data you've got left over after your test run.
-    """
-    from flask import current_app
-
-    base_uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
-    # the path as used with urlparse has a leading slash
-    db_name = f"/test_notification_api_{worker_id}"
-    db_uri = urlparse(str(base_uri))._replace(path=db_name).geturl()
-
-    # create a database for this worker thread -
-    current_app.config["SQLALCHEMY_DATABASE_URI"] = db_uri
-    current_app.config["SQLALCHEMY_BINDS"]["bulk"]["url"] = db_uri
-
-    # get rid of the old SQLAlchemy instance because we can’t have multiple on the same app
-    notify_api.extensions.pop("sqlalchemy")
-
-    # reinitalise the db so it picks up on the new test database name
-    db.init_app(notify_api)
-    create_test_db(current_app.config["SQLALCHEMY_DATABASE_URI"])
-
-    # Run this in a subprocess - alembic loads a lot of logging config that will otherwise splatter over our desired
-    # app logging config and breaks pytest.caplog.
-    result = subprocess.run(
-        ["flask", "db", "upgrade"],
-        env={
-            **os.environ,
-            "SQLALCHEMY_DATABASE_URI": current_app.config["SQLALCHEMY_DATABASE_URI"],
-            "FLASK_APP": "application:application",
-        },
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr.decode()
-
-    # now db is initialised, run cleanup on it to remove any artifacts from migrations (such as the notify service and
-    # templates). Otherwise the very first test executed by a worker will be running on a different db setup to
-    # other tests that run later.
-    _clean_database(db)
-
+@pytest.fixture(scope="session")
+def _setup_db(notify_api, worker_id):
     with notify_api.app_context():
-        yield db
+        base_uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
+        # the path as used with urlparse has a leading slash
+        db_name = f"/test_notification_api_{worker_id}"
+        db_uri = urlparse(str(base_uri))._replace(path=db_name).geturl()
 
-        db.session.remove()
-        db.session_bulk.remove()
-        for engine in db.engines.values():
-            engine.dispose()
+        # create a database for this worker thread -
+        current_app.config["SQLALCHEMY_DATABASE_URI"] = db_uri
+        current_app.config["SQLALCHEMY_BINDS"]["bulk"]["url"] = db_uri
+
+        # get rid of the old SQLAlchemy instance because we can’t have multiple on the same app
+        notify_api.extensions.pop("sqlalchemy")
+
+        # reinitalise the db so it picks up on the new test database name
+        db.init_app(notify_api)
+        create_test_db(current_app.config["SQLALCHEMY_DATABASE_URI"])
+
+        # Run this in a subprocess - alembic loads a lot of logging config that will otherwise splatter over our desired
+        # app logging config and breaks pytest.caplog.
+        result = subprocess.run(
+            ["flask", "db", "upgrade"],
+            env={
+                **os.environ,
+                "SQLALCHEMY_DATABASE_URI": current_app.config["SQLALCHEMY_DATABASE_URI"],
+                "FLASK_APP": "application:application",
+            },
+            capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr.decode()
+
+        # now db is initialised, run cleanup on it to remove any artifacts from migrations (such as the notify service
+        # and templates). Otherwise the very first test executed by a worker will be running on a different db setup to
+        # other tests that run later.
+        _clean_database()
+
+    # drop out of the app context - we don't want to spend the whole test session inside an app context
+
+    return db
 
 
-@pytest.fixture(scope="function")
-def sms_providers(_notify_db):
+@pytest.fixture(scope="function", autouse=True)
+def notify_db_session(request, notify_api, _setup_db):
     """
-    In production we randomly choose which provider to use based on their priority. To guarantee tests run the same each
-    time, make sure we always choose mmg. You'll need to override them in your tests if you wish to do something
-    different.
+    Enters an app context for the test and cleans up the database on teardown.
     """
+    assert not has_app_context()
+    notify_api.app_context().push()
+
+    yield db.session
+
+    _clean_database()
+    reset_memos()
+
+    # current context isn't *necessarily* the one we pushed (which is why we're not using the context manager
+    # because such things upset it)
+    _cv_app.get().pop()
+    assert not has_app_context()
+
+
+@pytest.fixture(scope="function", autouse=True)
+def sms_providers(notify_db_session):
+    # In production we randomly choose which provider to use based on their priority. To guarantee tests run the
+    # same each time, make sure we always choose mmg. You'll need to override them in your tests if you wish to
+    # do something different.
     get_provider_details_by_identifier("mmg").priority = 100
     get_provider_details_by_identifier("firetext").priority = 0
 
 
+# if this is inappropriate for any particular test we could always add a mark to allow skipping this
+@pytest.fixture(scope="function", autouse=True)
+def commit_fixtures():
+    """
+    Commits any latent changes made to the db session by fixtures before the test runs.
+
+    Relies on pytest_runtest_setup to ensure it runs late in the fixture order.
+    """
+    db.session.commit()
+
+
 @pytest.fixture(scope="function")
-def notify_db_session(_notify_db, sms_providers):
+def notify_app_no_context(notify_api):
     """
-    This fixture clears down all non static data after your test run. It yields the sqlalchemy session variable
-    so you can manually add, commit, etc if needed.
+    Provides an test with an app-context-less environment. More than simply papering over notify_db_session's
+    app context with an empty context it actually closes the app context that was used for fixture setup entirely
+    and re-pushes a new app context before returning (if we simply omitted pushing any app context in
+    notify_db_session, we'd prevent any use of fixtures to set up database state).
 
-    `notify_db_session.commit()`
+    Relies on pytest_runtest_setup to ensure it runs late in the fixture order.
     """
-    yield _notify_db.session
+    assert has_app_context()
 
-    _clean_database(_notify_db)
+    for engine in db.engines.values():
+        engine.dispose()
+
+    _cv_app.get().pop()
+
+    try:
+        assert not has_app_context()
+
+        yield
+
+    finally:
+        # attempt to leave things the way we found them, even if we think it's wrong
+        notify_api.app_context().push()
 
 
-def _clean_database(_db):
-    _db.session.remove()
-    _db.session_bulk.remove()
-    for tbl in reversed(_db.metadata.sorted_tables):
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    # suggest to pytest that commit_fixtures should be run (almost) last if present
+    if "commit_fixtures" in item.fixturenames:
+        item.fixturenames.remove("commit_fixtures")
+        item.fixturenames.append("commit_fixtures")
+
+    # suggest to pytest that notify_app_no_context should be run last if present - most fixtures
+    # expect an app context to be present and we want to still be able to use such fixtures
+    # with notify_app_no_context tests
+    if "notify_app_no_context" in item.fixturenames:
+        item.fixturenames.remove("notify_app_no_context")
+        item.fixturenames.append("notify_app_no_context")
+
+
+def _clean_database():
+    # discard the state the sessions have been left in
+    db.session.remove()
+    db.session_bulk.remove()
+
+    # delete the contents of the tables that aren't e.g. populated by the migrations
+    for tbl in reversed(db.metadata.sorted_tables):
         if tbl.name not in [
             "provider_details",
             "key_types",
@@ -178,8 +225,9 @@ def _clean_database(_db):
             "default_annual_allowance",
         ]:
             stmt = delete(tbl)
-            _db.session.execute(stmt)
-    _db.session.commit()
+            db.session.execute(stmt)
+
+    db.session.commit()
 
 
 # based on https://github.com/sqlalchemy/sqlalchemy/issues/5709#issuecomment-729689097
