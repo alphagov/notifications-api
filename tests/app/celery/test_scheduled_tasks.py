@@ -45,6 +45,7 @@ from app.celery.scheduled_tasks import (
     replay_created_notifications,
     run_populate_annual_billing,
     run_scheduled_jobs,
+    scope_users_for_api_key_rotation_reminders_for_an_org,
     switch_current_sms_provider_on_slow_delivery,
     update_status_of_fully_processed_jobs,
     weekly_dwp_report,
@@ -2460,10 +2461,11 @@ def test_should_process_notifications_replication_slot_changes_task(notify_db_se
     scheduled_tasks.dao_process_notifications_replication_slot_changes.assert_called_once_with()
 
 
-def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session, sample_organistion):
+def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session):
     # org 1 - in scope
+    orgsanisation_1 = create_organisation(name="Organisation 1")
     # service 1
-    service_1 = create_service(service_name="Service 1", organisation=sample_organistion)
+    service_1 = create_service(service_name="Service 1", organisation=orgsanisation_1)
     # user 1 with permission
     user_1 = create_user()
     dao_add_user_to_service(
@@ -2489,7 +2491,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
 
     # service 2
-    service_2 = create_service(service_name="Service 2", organisation=sample_organistion)
+    service_2 = create_service(service_name="Service 2", organisation=orgsanisation_1)
     # user 1 with permission
     dao_add_user_to_service(
         service_2,
@@ -2508,7 +2510,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
 
     # service 3
-    service_3 = create_service(service_name="Service 3", organisation=sample_organistion)
+    service_3 = create_service(service_name="Service 3", organisation=orgsanisation_1)
     # user 1 with permissions
     dao_add_user_to_service(
         service_3,
@@ -2518,7 +2520,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     # no api keys
 
     # service 4 - edge case
-    service_4 = create_service(service_name="Service 4", organisation=sample_organistion)
+    service_4 = create_service(service_name="Service 4", organisation=orgsanisation_1)
     # user 4 - no permission
     user_4 = create_user()
     dao_add_user_to_service(
@@ -2543,65 +2545,65 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     )
     # key 6 - outdated
     with freeze_time("2025-04-12 16:10:00"):
-            key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
+        key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
 
-    assert set(scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id=sample_organistion.id)) == set([
-        {
-            "user_id": user_1.id,
-            "user_email": user_1.email_address,
-            "user_name": user_1.name,
-            "services_with_unrotated_keys": [
-                {
-                    "service_id": service_1.id,
-                    "service_name": service_1.name,
-                    "unrotated_keys": [
-                        {
-                            "key_id": key_1.id,
-                            "key_name": key_1.name,
-                            "created_at": key_1.created_at,
-                            "last_used": key_1.last_used()
-                        },
-                        {
-                            "key_id": key_3.id,
-                            "key_name": key_3.name,
-                            "created_at": key_3.created_at,
-                            "last_used": key_3.last_used()
-                        },
-                    ]
-                },
-                {
-                    "service_id": service_2.id,
-                    "service_name": service_2.name,
-                    "unrotated_keys": [
-                        {
-                            "key_id": key_4.id,
-                            "key_name": key_4.name,
-                            "created_at": key_4.created_at,
-                            "last_used": key_4.last_used()
-                        },
-                    ]
-                }
-            ],
-        },
-        {
-            "user_id": user_3.id,
-            "user_email": user_3.email_address,
-            "user_name": user_3.name,
-            "services_with_unrotated_keys": [
-                {
-                    "service_id": service_2.id,
-                    "service_name": service_2.name,
-                    "unrotated_keys": [
-                        {
-                            "key_id": key_4.id,
-                            "key_name": key_4.name,
-                            "created_at": key_4.created_at,
-                            "last_used": key_4.last_used()
-                        },
-                    ]
-                }
-            ],
-        },
-    ])
-
-
+    assert set(scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id=orgsanisation_1.id)) == set(
+        [
+            {
+                "user_id": user_1.id,
+                "user_email": user_1.email_address,
+                "user_name": user_1.name,
+                "services_with_unrotated_keys": [
+                    {
+                        "service_id": service_1.id,
+                        "service_name": service_1.name,
+                        "unrotated_keys": [
+                            {
+                                "key_id": key_1.id,
+                                "key_name": key_1.name,
+                                "created_at": key_1.created_at,
+                                "last_used": key_1.last_used(),
+                            },
+                            {
+                                "key_id": key_3.id,
+                                "key_name": key_3.name,
+                                "created_at": key_3.created_at,
+                                "last_used": key_3.last_used(),
+                            },
+                        ],
+                    },
+                    {
+                        "service_id": service_2.id,
+                        "service_name": service_2.name,
+                        "unrotated_keys": [
+                            {
+                                "key_id": key_4.id,
+                                "key_name": key_4.name,
+                                "created_at": key_4.created_at,
+                                "last_used": key_4.last_used(),
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                "user_id": user_3.id,
+                "user_email": user_3.email_address,
+                "user_name": user_3.name,
+                "services_with_unrotated_keys": [
+                    {
+                        "service_id": service_2.id,
+                        "service_name": service_2.name,
+                        "unrotated_keys": [
+                            {
+                                "key_id": key_4.id,
+                                "key_name": key_4.name,
+                                "created_at": key_4.created_at,
+                                "last_used": key_4.last_used(),
+                            },
+                        ],
+                    }
+                ],
+            },
+        ]
+    )

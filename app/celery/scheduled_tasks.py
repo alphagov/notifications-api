@@ -1014,3 +1014,7 @@ def run_populate_annual_billing():
 @notify_celery.task(name="process-notifications-replication-slot-changes")
 def process_notifications_replication_slot_changes():
     dao_process_notifications_replication_slot_changes()
+
+
+def scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id):
+    return []
