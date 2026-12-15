@@ -63,20 +63,25 @@ from app.constants import (
     JOB_STATUS_FINISHED_ALL_NOTIFICATIONS_CREATED,
     JOB_STATUS_IN_PROGRESS,
     JOB_STATUS_PENDING,
+    MANAGE_API_KEYS,
+    MANAGE_SETTINGS,
     NOTIFICATION_DELIVERED,
     NOTIFICATION_PENDING_VIRUS_CHECK,
 )
 from app.dao.annual_billing_dao import set_default_free_allowance_for_service
 from app.dao.jobs_dao import dao_get_job_by_id
 from app.dao.notifications_dao import BandedSlowProviderDeliveryReport, SlowProviderDeliveryReport
+from app.dao.services_dao import dao_add_user_to_service
 from app.dao.template_email_files_dao import dao_get_template_email_file_by_id
-from app.models import Event, InboundNumber, Notification
+from app.models import Event, InboundNumber, Notification, Permission
 from tests.app import load_example_csv
 from tests.app.db import (
     create_email_branding,
     create_job,
+    create_api_key,
     create_notification,
     create_organisation,
+    create_service,
     create_template,
     create_template_email_file,
     create_user,
@@ -2453,3 +2458,150 @@ def test_should_process_notifications_replication_slot_changes_task(notify_db_se
     process_notifications_replication_slot_changes()
 
     scheduled_tasks.dao_process_notifications_replication_slot_changes.assert_called_once_with()
+
+
+def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session, sample_organistion):
+    # org 1 - in scope
+    # service 1
+    service_1 = create_service(service_name="Service 1", organisation=sample_organistion)
+    # user 1 with permission
+    user_1 = create_user()
+    dao_add_user_to_service(
+        service_1,
+        user_1,
+        permissions=[Permission(service_id=service_1.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
+    )
+    # user 2 without permission
+    user_2 = create_user()
+    dao_add_user_to_service(
+        service_1,
+        user_2,
+        permissions=[Permission(service_id=service_1.id, user_id=user_2.id, permission=MANAGE_SETTINGS)],
+    )
+    # key 1 - outdated
+    with freeze_time("2025-04-13 16:10:00"):
+        key_1 = create_api_key(service=service_1, key_name="key 1 - outdated")
+    # key 2 - fresh
+    with freeze_time("2026-04-13 16:10:00"):
+        key_2 = create_api_key(service=service_1, key_name="key 2 - fresh")
+    # key 3 - outdated
+    with freeze_time("2025-12-13 16:10:00"):
+        key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
+
+    # service 2
+    service_2 = create_service(service_name="Service 2", organisation=sample_organistion)
+    # user 1 with permission
+    dao_add_user_to_service(
+        service_2,
+        user_1,
+        permissions=[Permission(service_id=service_2.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
+    )
+    # user 3 with permission
+    user_3 = create_user()
+    dao_add_user_to_service(
+        service_2,
+        user_3,
+        permissions=[Permission(service_id=service_2.id, user_id=user_3.id, permission=MANAGE_API_KEYS)],
+    )
+    # key 4 - outdated
+    with freeze_time("2025-04-13 16:10:00"):
+        key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
+
+    # service 3
+    service_3 = create_service(service_name="Service 3", organisation=sample_organistion)
+    # user 1 with permissions
+    dao_add_user_to_service(
+        service_3,
+        user_1,
+        permissions=[Permission(service_id=service_3.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
+    )
+    # no api keys
+
+    # service 4 - edge case
+    service_4 = create_service(service_name="Service 4", organisation=sample_organistion)
+    # user 4 - no permission
+    user_4 = create_user()
+    dao_add_user_to_service(
+        service_4,
+        user_4,
+        permissions=[Permission(service_id=service_4.id, user_id=user_4.id, permission=MANAGE_SETTINGS)],
+    )
+    # outdated key - 5
+    with freeze_time("2025-04-13 16:10:00"):
+        key_5 = create_api_key(service=service_4, key_name="key 5 - outdated")
+
+    # org 2 - out of scope
+    orgsanisation_2 = create_organisation(name="Organisation 2")
+    # service 5
+    service_5 = create_service(service_name="Service 5", organisation=orgsanisation_2)
+    # user 5 with permission
+    user_5 = create_user()
+    dao_add_user_to_service(
+        service_5,
+        user_5,
+        permissions=[Permission(service_id=service_5.id, user_id=user_5.id, permission=MANAGE_API_KEYS)],
+    )
+    # key 6 - outdated
+    with freeze_time("2025-04-12 16:10:00"):
+            key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
+
+    assert set(scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id=sample_organistion.id)) == set([
+        {
+            "user_id": user_1.id,
+            "user_email": user_1.email_address,
+            "user_name": user_1.name,
+            "services_with_unrotated_keys": [
+                {
+                    "service_id": service_1.id,
+                    "service_name": service_1.name,
+                    "unrotated_keys": [
+                        {
+                            "key_id": key_1.id,
+                            "key_name": key_1.name,
+                            "created_at": key_1.created_at,
+                            "last_used": key_1.last_used()
+                        },
+                        {
+                            "key_id": key_3.id,
+                            "key_name": key_3.name,
+                            "created_at": key_3.created_at,
+                            "last_used": key_3.last_used()
+                        },
+                    ]
+                },
+                {
+                    "service_id": service_2.id,
+                    "service_name": service_2.name,
+                    "unrotated_keys": [
+                        {
+                            "key_id": key_4.id,
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used()
+                        },
+                    ]
+                }
+            ],
+        },
+        {
+            "user_id": user_3.id,
+            "user_email": user_3.email_address,
+            "user_name": user_3.name,
+            "services_with_unrotated_keys": [
+                {
+                    "service_id": service_2.id,
+                    "service_name": service_2.name,
+                    "unrotated_keys": [
+                        {
+                            "key_id": key_4.id,
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used()
+                        },
+                    ]
+                }
+            ],
+        },
+    ])
+
+
