@@ -577,14 +577,18 @@ def create_letter_rate(start_date=None, end_date=None, crown=True, sheet_count=1
     return rate
 
 
-def create_api_key(service, key_type=KEY_TYPE_NORMAL, key_name=None, id=None):
+def create_api_key(service, key_type=KEY_TYPE_NORMAL, key_name=None, id=None, created_at=None):
     id_ = id if id else uuid.uuid4()
 
     name = key_name if key_name else f"{key_type} api key {id_}"
-
-    api_key = ApiKey(
-        service=service, name=name, created_by=service.created_by, key_type=key_type, id=id_, secret=uuid.uuid4()
-    )
+    if created_at:
+        api_key = ApiKey(
+            service=service, name=name, created_by=service.created_by, key_type=key_type, id=id_, secret=uuid.uuid4(), created_at = created_at
+        )
+    else:
+        api_key = ApiKey(
+            service=service, name=name, created_by=service.created_by, key_type=key_type, id=id_, secret=uuid.uuid4()
+        )
     db.session.add(api_key)
     db.session.commit()
     return api_key
