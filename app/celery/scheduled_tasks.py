@@ -71,7 +71,7 @@ from app.dao.notifications_dao import (
     notifications_not_yet_sent,
 )
 from app.dao.notifications_wal_changes_dao import dao_process_notifications_replication_slot_changes
-from app.dao.organisation_dao import dao_get_users_for_api_key_rotation_reminders_for_an_organisation
+from app.dao.organisation_dao import dao_get_data_for_users_who_manage_old_api_keys_for_organisation
 from app.dao.provider_details_dao import (
     dao_adjust_provider_priority_back_to_resting_points,
     dao_reduce_sms_provider_priority,
@@ -1017,34 +1017,53 @@ def process_notifications_replication_slot_changes():
     dao_process_notifications_replication_slot_changes()
 
 
-def scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id):
-    required_data = dao_get_users_for_api_key_rotation_reminders_for_an_organisation(organisation_id)
+def get_data_for_users_who_manage_old_api_keys(organisation_id):
+    required_data = dao_get_data_for_users_who_manage_old_api_keys_for_organisation(organisation_id)
 
-    users_with_old_keys = []
+    users_with_old_keys = {}
 
-    for row in required_data:     
-        users_with_old_keys.append(
-            {
-                "user_id": row.User.id,
+    for row in required_data:
+        # if user already added
+        if users_with_old_keys.get(str(row.User.id)):
+            # if service already added
+            if users_with_old_keys[str(row.User.id)]["services_with_old_keys"].get(str(row.Service.id)):
+                # just add the key
+                users_with_old_keys[str(row.User.id)]["services_with_old_keys"][str(row.Service.id)]["old_keys"][
+                    str(row.ApiKey.id)
+                ] = {
+                    "key_name": row.ApiKey.name,
+                    "created_at": row.ApiKey.created_at,
+                    "last_used": row.ApiKey.last_used(),
+                }
+            # if service not added, add the service
+            else:
+                users_with_old_keys[str(row.User.id)]["services_with_old_keys"][str(row.Service.id)] = {
+                    "service_name": row.Service.name,
+                    "old_keys": {
+                        str(row.ApiKey.id): {
+                            "key_name": row.ApiKey.name,
+                            "created_at": row.ApiKey.created_at,
+                            "last_used": row.ApiKey.last_used(),
+                        }
+                    },
+                }
+        # if user not added, create a new entry
+        else:
+            users_with_old_keys[str(row.User.id)] = {
                 "user_email": row.User.email_address,
                 "user_name": row.User.name,
-                "services_with_old_keys": [
-                    {
-                        "service_id": row.Service.id,
+                "services_with_old_keys": {
+                    str(row.Service.id): {
                         "service_name": row.Service.name,
-                        "old_keys": [
-                            {
-                                "key_id" : row.ApiKey.id,
-                                "key_name" : row.ApiKey.name,
-                                "created_at" : row.ApiKey.created_at,
-                                "last_used" : row.ApiKey.last_used(),
+                        "old_keys": {
+                            str(row.ApiKey.id): {
+                                "key_name": row.ApiKey.name,
+                                "created_at": row.ApiKey.created_at,
+                                "last_used": row.ApiKey.last_used(),
                             }
-                        ]
+                        },
                     }
-                ]
+                },
             }
-        )
-
-    breakpoint()
 
     return users_with_old_keys

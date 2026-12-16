@@ -320,7 +320,7 @@ def dao_get_all_organisations_with_specific_letter_branding_in_their_pool(letter
     )
 
 
-def dao_get_users_for_api_key_rotation_reminders_for_an_organisation(organisation_id):
+def dao_get_data_for_users_who_manage_old_api_keys_for_organisation(organisation_id):
     users_with_old_keys = (
         db.session.query(
             Service,
@@ -333,7 +333,7 @@ def dao_get_users_for_api_key_rotation_reminders_for_an_organisation(organisatio
         .filter(
             Service.organisation_id == organisation_id,
             Permission.permission == MANAGE_API_KEYS,
-            ApiKey.created_at < midnight_n_days_ago(number_of_days=365)
+            ApiKey.created_at < midnight_n_days_ago(number_of_days=365),
         )
         .all()
     )

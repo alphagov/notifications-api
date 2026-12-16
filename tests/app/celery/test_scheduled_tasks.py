@@ -40,12 +40,12 @@ from app.celery.scheduled_tasks import (
     delete_old_records_from_events_table,
     delete_verify_codes,
     generate_sms_delivery_stats,
+    get_data_for_users_who_manage_old_api_keys,
     populate_annual_billing,
     process_notifications_replication_slot_changes,
     replay_created_notifications,
     run_populate_annual_billing,
     run_scheduled_jobs,
-    scope_users_for_api_key_rotation_reminders_for_an_org,
     switch_current_sms_provider_on_slow_delivery,
     update_status_of_fully_processed_jobs,
     weekly_dwp_report,
@@ -2461,7 +2461,7 @@ def test_should_process_notifications_replication_slot_changes_task(notify_db_se
     scheduled_tasks.dao_process_notifications_replication_slot_changes.assert_called_once_with()
 
 
-def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session):
+def test_get_data_for_users_who_manage_old_api_keys(notify_db_session):
     # org 1 - in scope
     orgsanisation_1 = create_organisation(name="Organisation 1")
 
@@ -2481,7 +2481,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_1 = create_api_key(service=service_1, key_name="key 1 - outdated")
     # key 2 - fresh
     with freeze_time("2026-04-13 16:10:00"):
-        key_2 = create_api_key(service=service_1, key_name="key 2 - fresh")
+        create_api_key(service=service_1, key_name="key 2 - fresh")
     # key 3 - outdated
     with freeze_time("2025-12-13 16:10:00"):
         key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
@@ -2500,7 +2500,7 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
 
     # service 3
-    service_3 = create_service(service_name="Service 3", organisation=orgsanisation_1, user=user_1)
+    create_service(service_name="Service 3", organisation=orgsanisation_1, user=user_1)
     # no api keys
 
     # org 2 - out of scope
@@ -2511,66 +2511,59 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
     service_5 = create_service(service_name="Service 5", organisation=orgsanisation_2, user=user_5)
     # key 6 - outdated
     with freeze_time("2025-04-12 16:10:00"):
-        key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
+        create_api_key(service=service_5, key_name="key 6 - outdated")
 
-    list_of_users_to_remind = scope_users_for_api_key_rotation_reminders_for_an_org(organisation_id=orgsanisation_1.id)
+    with freeze_time("2026-12-15 16:20:00"):
+        dict_of_users_with_old_keys = get_data_for_users_who_manage_old_api_keys(organisation_id=orgsanisation_1.id)
 
-    assert len(list_of_users_to_remind) == 2
+    assert len(dict_of_users_with_old_keys) == 2
 
-    assert {
-        "user_id": user_1.id,
-        "user_email": user_1.email_address,
-        "user_name": user_1.name,
-        "services_with_unrotated_keys": [
-            {
-                "service_id": service_1.id,
-                "service_name": service_1.name,
-                "unrotated_keys": [
-                    {
-                        "key_id": key_1.id,
-                        "key_name": key_1.name,
-                        "created_at": key_1.created_at,
-                        "last_used": key_1.last_used(),
+    assert dict_of_users_with_old_keys == {
+        str(user_1.id): {
+            "user_email": user_1.email_address,
+            "user_name": user_1.name,
+            "services_with_old_keys": {
+                str(service_1.id): {
+                    "service_name": service_1.name,
+                    "old_keys": {
+                        str(key_1.id): {
+                            "key_name": key_1.name,
+                            "created_at": key_1.created_at,
+                            "last_used": key_1.last_used(),
+                        },
+                        str(key_3.id): {
+                            "key_name": key_3.name,
+                            "created_at": key_3.created_at,
+                            "last_used": key_3.last_used(),
+                        },
                     },
-                    {
-                        "key_id": key_3.id,
-                        "key_name": key_3.name,
-                        "created_at": key_3.created_at,
-                        "last_used": key_3.last_used(),
+                },
+                str(service_2.id): {
+                    "service_name": service_2.name,
+                    "old_keys": {
+                        str(key_4.id): {
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used(),
+                        },
                     },
-                ],
+                },
             },
-            {
-                "service_id": service_2.id,
-                "service_name": service_2.name,
-                "unrotated_keys": [
-                    {
-                        "key_id": key_4.id,
-                        "key_name": key_4.name,
-                        "created_at": key_4.created_at,
-                        "last_used": key_4.last_used(),
+        },
+        str(user_3.id): {
+            "user_email": user_3.email_address,
+            "user_name": user_3.name,
+            "services_with_old_keys": {
+                str(service_2.id): {
+                    "service_name": service_2.name,
+                    "old_keys": {
+                        str(key_4.id): {
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used(),
+                        },
                     },
-                ],
+                }
             },
-        ],
-    } in list_of_users_to_remind
-
-    assert {
-        "user_id": user_3.id,
-        "user_email": user_3.email_address,
-        "user_name": user_3.name,
-        "services_with_unrotated_keys": [
-            {
-                "service_id": service_2.id,
-                "service_name": service_2.name,
-                "unrotated_keys": [
-                    {
-                        "key_id": key_4.id,
-                        "key_name": key_4.name,
-                        "created_at": key_4.created_at,
-                        "last_used": key_4.last_used(),
-                    },
-                ],
-            }
-        ],
-    } in list_of_users_to_remind
+        },
+    }
