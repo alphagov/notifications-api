@@ -25,6 +25,7 @@ from notifications_utils.celery import NotifyCelery
 from notifications_utils.clients.redis.redis_client import RedisClient
 from notifications_utils.clients.signing.signing_client import Signing
 from notifications_utils.clients.zendesk.zendesk_client import ZendeskClient
+from notifications_utils.flask import reject_dot_segments
 from notifications_utils.greenlet import RequestHandlingTimeout
 from notifications_utils.json import FlaskRelaxedContainerJSONProvider
 from notifications_utils.local_vars import LazyLocalGetter
@@ -407,6 +408,8 @@ def register_v2_blueprints(application):
 
 
 def init_app(app):
+    app.before_request(reject_dot_segments)
+
     @app.before_request
     def record_request_details():
         g.start = monotonic()
