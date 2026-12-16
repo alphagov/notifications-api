@@ -3077,3 +3077,12 @@ class ReminderToUserToNotification(db.Model):
     user_id = db.Column(UUID(as_uuid=True), db.ForeignKey("users.id"), nullable=False)
     # can't have foreign key constraint as we delete notifications
     notification_id = db.Column(UUID(as_uuid=True), primary_key=True, nullable=False)
+
+
+class SentFiles(db.Model):
+    __tablename__ = "sent_files"
+    document_id = db.Column(UUID(as_uuid=True), primary_key=True)
+    placeholder = db.Column(db.String, nullable=False, unique=False)
+    filename = db.Column(db.String, nullable=True, unique=False)
+    notification_id = db.Column(UUID(as_uuid=True), primary_key=True)
+    service_id = db.Column(UUID(as_uuid=True), db.ForeignKey("services.id"), primary_key=True)
