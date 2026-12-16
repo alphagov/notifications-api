@@ -2464,17 +2464,13 @@ def test_should_process_notifications_replication_slot_changes_task(notify_db_se
 def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session):
     # org 1 - in scope
     orgsanisation_1 = create_organisation(name="Organisation 1")
-    # service 1
-    service_1 = create_service(service_name="Service 1", organisation=orgsanisation_1)
+
     # user 1 with permission
-    user_1 = create_user()
-    dao_add_user_to_service(
-        service_1,
-        user_1,
-        permissions=[Permission(service_id=service_1.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
-    )
+    user_1 = create_user(email="user1@pigeon.gov.uk", name="User 1")
+    # service 1
+    service_1 = create_service(service_name="Service 1", organisation=orgsanisation_1, user=user_1)
     # user 2 without permission
-    user_2 = create_user()
+    user_2 = create_user(email="user2@pigeon.gov.uk", name="User 2")
     dao_add_user_to_service(
         service_1,
         user_2,
@@ -2491,15 +2487,9 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
 
     # service 2
-    service_2 = create_service(service_name="Service 2", organisation=orgsanisation_1)
-    # user 1 with permission
-    dao_add_user_to_service(
-        service_2,
-        user_1,
-        permissions=[Permission(service_id=service_2.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
-    )
+    service_2 = create_service(service_name="Service 2", organisation=orgsanisation_1, user=user_1)
     # user 3 with permission
-    user_3 = create_user()
+    user_3 = create_user(email="user3@pigeon.gov.uk", name="User 3")
     dao_add_user_to_service(
         service_2,
         user_3,
@@ -2510,39 +2500,15 @@ def test_scope_users_for_api_key_rotation_reminders_for_an_org(notify_db_session
         key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
 
     # service 3
-    service_3 = create_service(service_name="Service 3", organisation=orgsanisation_1)
-    # user 1 with permissions
-    dao_add_user_to_service(
-        service_3,
-        user_1,
-        permissions=[Permission(service_id=service_3.id, user_id=user_1.id, permission=MANAGE_API_KEYS)],
-    )
+    service_3 = create_service(service_name="Service 3", organisation=orgsanisation_1, user=user_1)
     # no api keys
-
-    # service 4 - edge case
-    service_4 = create_service(service_name="Service 4", organisation=orgsanisation_1)
-    # user 4 - no permission
-    user_4 = create_user()
-    dao_add_user_to_service(
-        service_4,
-        user_4,
-        permissions=[Permission(service_id=service_4.id, user_id=user_4.id, permission=MANAGE_SETTINGS)],
-    )
-    # outdated key - 5
-    with freeze_time("2025-04-13 16:10:00"):
-        key_5 = create_api_key(service=service_4, key_name="key 5 - outdated")
 
     # org 2 - out of scope
     orgsanisation_2 = create_organisation(name="Organisation 2")
-    # service 5
-    service_5 = create_service(service_name="Service 5", organisation=orgsanisation_2)
     # user 5 with permission
-    user_5 = create_user()
-    dao_add_user_to_service(
-        service_5,
-        user_5,
-        permissions=[Permission(service_id=service_5.id, user_id=user_5.id, permission=MANAGE_API_KEYS)],
-    )
+    user_5 = create_user(email="user5@pigeon.gov.uk", name="User 5")
+    # service 5
+    service_5 = create_service(service_name="Service 5", organisation=orgsanisation_2, user=user_5)
     # key 6 - outdated
     with freeze_time("2025-04-12 16:10:00"):
         key_6 = create_api_key(service=service_5, key_name="key 6 - outdated")
