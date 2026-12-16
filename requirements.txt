@@ -1021,7 +1021,7 @@ mistune==0.8.4 \
 notifications-python-client==12.2.0 \
     --hash=sha256:5552f83d26ca0bba2b69b8477c8db691645bfd53fd6e591421318c81fa077b7a
     # via -r requirements.in
-notifications-utils @ git+https://github.com/alphagov/notifications-utils.git@5022222021e2d83b388015e2105767122357ad2a
+notifications-utils @ git+https://github.com/alphagov/notifications-utils.git@7304a16ad12867ed45523ab27fd5cf65720fc1ba
     # via -r requirements.in
 opentelemetry-api==1.45.3 \
     --hash=sha256:3b8b2769fffe5118a310c93639da9c02cbbcfde488866c721b0e7bc0d67a4ab5 \
