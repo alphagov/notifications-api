@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 
 from flask import current_app
@@ -7,7 +8,7 @@ from notifications_utils.letter_timings import (
     CANCELLABLE_JOB_LETTER_STATUSES,
     letter_can_be_cancelled,
 )
-from sqlalchemy import and_, asc, desc, func
+from sqlalchemy import Row, and_, asc, desc, func
 from sqlalchemy.orm import Session, scoped_session
 
 from app import db, redis_store
@@ -35,7 +36,7 @@ from app.models import (
 from app.utils import midnight_n_days_ago, retryable_query
 
 
-def dao_get_notification_outcomes_for_job(job_id):
+def dao_get_notification_outcomes_for_job(job_id: str | uuid.UUID) -> Sequence[Row]:
     notification_statuses = (
         db.session.query(func.count(Notification.status).label("count"), Notification.status)
         .filter(Notification.job_id == job_id)
@@ -55,19 +56,19 @@ def dao_get_notification_outcomes_for_job(job_id):
     return notification_statuses
 
 
-def dao_get_job_by_service_id_and_job_id(service_id, job_id):
+def dao_get_job_by_service_id_and_job_id(service_id: str | uuid.UUID, job_id: str | uuid.UUID) -> Job:
     return Job.query.filter_by(service_id=service_id, id=job_id).one()
 
 
 def dao_get_jobs_by_service_id(
-    service_id,
+    service_id: str | uuid.UUID,
     *,
-    limit_days=None,
-    page=1,
-    page_size=50,
-    statuses=None,
-    contact_list_id=None,
-):
+    limit_days: int | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    statuses: Sequence[str] | None = None,
+    contact_list_id: str | uuid.UUID | None = None,
+) -> Sequence[Job]:
     query_filter = [
         Job.service_id == service_id,
         Job.original_file_name != current_app.config["TEST_MESSAGE_FILENAME"],
@@ -88,9 +89,9 @@ def dao_get_jobs_by_service_id(
 
 @retryable_query()
 def dao_get_scheduled_job_stats(
-    service_id,
+    service_id: str | uuid.UUID,
     session: Session | scoped_session = db.session,
-):
+) -> Row:
     return (
         session.query(
             func.count(Job.id),
@@ -104,17 +105,17 @@ def dao_get_scheduled_job_stats(
     )
 
 
-def dao_get_job_by_id(job_id):
+def dao_get_job_by_id(job_id: str | uuid.UUID) -> Job:
     return Job.query.filter_by(id=job_id).one()
 
 
-def dao_archive_job(job):
+def dao_archive_job(job: Job):
     job.archived = True
     db.session.add(job)
     db.session.commit()
 
 
-def dao_set_scheduled_jobs_to_pending():
+def dao_set_scheduled_jobs_to_pending() -> Sequence[Job]:
     """
     Sets all past scheduled jobs to pending, and then returns them for further processing.
 
@@ -138,7 +139,7 @@ def dao_set_scheduled_jobs_to_pending():
     return jobs
 
 
-def dao_get_scheduled_job_by_id_and_service_id(job_id, service_id):
+def dao_get_scheduled_job_by_id_and_service_id(job_id: str | uuid.UUID, service_id: str | uuid.UUID) -> Job:
     """Fetch a scheduled job from the DB, taking an exclusive lock on the row so that it can't be edited until this
     transaction is committed or rolled back. This can be used to fetch the job in order to cancel it, while at the
     same time preventing that job from being picked up and processing started by celery."""
@@ -153,19 +154,19 @@ def dao_get_scheduled_job_by_id_and_service_id(job_id, service_id):
     )
 
 
-def dao_create_job(job):
+def dao_create_job(job: Job) -> None:
     if not job.id:
         job.id = uuid.uuid4()
     db.session.add(job)
     db.session.commit()
 
 
-def dao_update_job(job):
+def dao_update_job(job: Job) -> None:
     db.session.add(job)
     db.session.commit()
 
 
-def dao_get_jobs_older_than_data_retention(notification_types):
+def dao_get_jobs_older_than_data_retention(notification_types: Collection[str]) -> Sequence[Job]:
     flexible_data_retention = ServiceDataRetention.query.filter(
         ServiceDataRetention.notification_type.in_(notification_types)
     ).all()
@@ -207,7 +208,7 @@ def dao_get_jobs_older_than_data_retention(notification_types):
 
 
 @autocommit
-def dao_cancel_letter_job(job):
+def dao_cancel_letter_job(job: Job) -> int:
     number_of_notifications_cancelled = Notification.query.filter(Notification.job_id == job.id).update(
         {"status": NOTIFICATION_CANCELLED, "updated_at": datetime.utcnow(), "billable_units": 0}
     )
@@ -216,7 +217,7 @@ def dao_cancel_letter_job(job):
     return number_of_notifications_cancelled
 
 
-def can_letter_job_be_cancelled(job):
+def can_letter_job_be_cancelled(job: Job) -> tuple[bool, str | None]:
     template = dao_get_template_by_id(job.template_id)
     if template.template_type != LETTER_TYPE:
         return False, "Only letter jobs can be cancelled through this endpoint. This is not a letter job."
@@ -284,7 +285,7 @@ def find_jobs_that_completed_processing() -> list[Job]:
     return [job for job, has_all in jobs_has_all_notifications if has_all]
 
 
-def find_missing_row_for_job(job_id, job_size):
+def find_missing_row_for_job(job_id: str | uuid.UUID, job_size: int) -> Sequence[Row]:
     expected_row_numbers = db.session.query(func.generate_series(0, job_size - 1).label("row")).subquery()
 
     query = (
@@ -304,6 +305,7 @@ redis_cache = RequestCache(redis_store)
 def get_possibly_cached_notification_outcomes_for_job(
     job_id: uuid.UUID | str, notification_count: int | None, processing_started: datetime | None
 ):
+    statuses: Sequence[Row]
     if processing_started is None:
         statuses = []
     elif processing_started.replace(tzinfo=None) < midnight_n_days_ago(3):
@@ -318,7 +320,7 @@ def get_possibly_cached_notification_outcomes_for_job(
         # cache if all rows of the job are accounted for and no
         # notifications are in a state still likely to change
         cache_decision=bool(
-            sum(status.count for status in statuses) == notification_count
+            sum(status.count for status in statuses) == notification_count  # type:ignore[misc]  # confused with tuple count method
             and all(status.status in NOTIFICATION_STATUS_TYPES_COMPLETED for status in statuses)
         ),
     )
