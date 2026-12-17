@@ -142,7 +142,7 @@ def test_user_verify_password_invalid_password(client, sample_user):
     assert sample_user.failed_login_count == 1
 
 
-def test_user_verify_password_valid_password_resets_failed_logins(client, sample_user):
+def test_user_verify_password_valid_password_does_not_reset_failed_logins(client, sample_user):
     data = json.dumps({"password": "bad password"})
     auth_header = create_admin_authorization_header()
 
@@ -168,7 +168,7 @@ def test_user_verify_password_valid_password_resets_failed_logins(client, sample
     )
 
     assert resp.status_code == 204
-    assert sample_user.failed_login_count == 0
+    assert sample_user.failed_login_count == 1
 
 
 def test_user_verify_password_missing_password(client, sample_user):

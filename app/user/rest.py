@@ -188,7 +188,6 @@ def verify_user_password(user_id):
         raise InvalidRequest(errors, status_code=400) from e
 
     if user_to_verify.check_password(txt_pwd):
-        reset_failed_login_count(user_to_verify)
         return jsonify({}), 204
     else:
         increment_failed_login_count(user_to_verify)
