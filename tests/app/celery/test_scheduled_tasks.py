@@ -40,6 +40,7 @@ from app.celery.scheduled_tasks import (
     delete_old_records_from_events_table,
     delete_verify_codes,
     generate_sms_delivery_stats,
+    get_data_for_users_who_manage_old_api_keys,
     populate_annual_billing,
     process_notifications_replication_slot_changes,
     replay_created_notifications,
@@ -63,20 +64,25 @@ from app.constants import (
     JOB_STATUS_FINISHED_ALL_NOTIFICATIONS_CREATED,
     JOB_STATUS_IN_PROGRESS,
     JOB_STATUS_PENDING,
+    MANAGE_API_KEYS,
+    MANAGE_SETTINGS,
     NOTIFICATION_DELIVERED,
     NOTIFICATION_PENDING_VIRUS_CHECK,
 )
 from app.dao.annual_billing_dao import set_default_free_allowance_for_service
 from app.dao.jobs_dao import dao_get_job_by_id
 from app.dao.notifications_dao import BandedSlowProviderDeliveryReport, SlowProviderDeliveryReport
+from app.dao.services_dao import dao_add_user_to_service
 from app.dao.template_email_files_dao import dao_get_template_email_file_by_id
-from app.models import Event, InboundNumber, Notification
+from app.models import Event, InboundNumber, Notification, Permission
 from tests.app import load_example_csv
 from tests.app.db import (
+    create_api_key,
     create_email_branding,
     create_job,
     create_notification,
     create_organisation,
+    create_service,
     create_template,
     create_template_email_file,
     create_user,
@@ -2453,3 +2459,111 @@ def test_should_process_notifications_replication_slot_changes_task(notify_db_se
     process_notifications_replication_slot_changes()
 
     scheduled_tasks.dao_process_notifications_replication_slot_changes.assert_called_once_with()
+
+
+def test_get_data_for_users_who_manage_old_api_keys(notify_db_session):
+    # org 1 - in scope
+    orgsanisation_1 = create_organisation(name="Organisation 1")
+
+    # user 1 with permission
+    user_1 = create_user(email="user1@pigeon.gov.uk", name="User 1")
+    # service 1
+    service_1 = create_service(service_name="Service 1", organisation=orgsanisation_1, user=user_1)
+    # user 2 without permission
+    user_2 = create_user(email="user2@pigeon.gov.uk", name="User 2")
+    dao_add_user_to_service(
+        service_1,
+        user_2,
+        permissions=[Permission(service_id=service_1.id, user_id=user_2.id, permission=MANAGE_SETTINGS)],
+    )
+    # key 1 - outdated
+    with freeze_time("2025-04-13 16:10:00"):
+        key_1 = create_api_key(service=service_1, key_name="key 1 - outdated")
+    # key 2 - fresh
+    with freeze_time("2026-04-13 16:10:00"):
+        create_api_key(service=service_1, key_name="key 2 - fresh")
+    # key 3 - outdated
+    with freeze_time("2025-12-13 16:10:00"):
+        key_3 = create_api_key(service=service_1, key_name="key 3 - outdated")
+
+    # service 2
+    service_2 = create_service(service_name="Service 2", organisation=orgsanisation_1, user=user_1)
+    # user 3 with permission
+    user_3 = create_user(email="user3@pigeon.gov.uk", name="User 3")
+    dao_add_user_to_service(
+        service_2,
+        user_3,
+        permissions=[Permission(service_id=service_2.id, user_id=user_3.id, permission=MANAGE_API_KEYS)],
+    )
+    # key 4 - outdated
+    with freeze_time("2025-04-13 16:10:00"):
+        key_4 = create_api_key(service=service_2, key_name="key 4 - outdated")
+
+    # service 3
+    create_service(service_name="Service 3", organisation=orgsanisation_1, user=user_1)
+    # no api keys
+
+    # org 2 - out of scope
+    orgsanisation_2 = create_organisation(name="Organisation 2")
+    # user 5 with permission
+    user_5 = create_user(email="user5@pigeon.gov.uk", name="User 5")
+    # service 5
+    service_5 = create_service(service_name="Service 5", organisation=orgsanisation_2, user=user_5)
+    # key 6 - outdated
+    with freeze_time("2025-04-12 16:10:00"):
+        create_api_key(service=service_5, key_name="key 6 - outdated")
+
+    with freeze_time("2026-12-15 16:20:00"):
+        dict_of_users_with_old_keys = get_data_for_users_who_manage_old_api_keys(organisation_id=orgsanisation_1.id)
+
+    assert len(dict_of_users_with_old_keys) == 2
+
+    assert dict_of_users_with_old_keys == {
+        str(user_1.id): {
+            "user_email": user_1.email_address,
+            "user_name": user_1.name,
+            "services_with_old_keys": {
+                str(service_1.id): {
+                    "service_name": service_1.name,
+                    "old_keys": {
+                        str(key_1.id): {
+                            "key_name": key_1.name,
+                            "created_at": key_1.created_at,
+                            "last_used": key_1.last_used(),
+                        },
+                        str(key_3.id): {
+                            "key_name": key_3.name,
+                            "created_at": key_3.created_at,
+                            "last_used": key_3.last_used(),
+                        },
+                    },
+                },
+                str(service_2.id): {
+                    "service_name": service_2.name,
+                    "old_keys": {
+                        str(key_4.id): {
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used(),
+                        },
+                    },
+                },
+            },
+        },
+        str(user_3.id): {
+            "user_email": user_3.email_address,
+            "user_name": user_3.name,
+            "services_with_old_keys": {
+                str(service_2.id): {
+                    "service_name": service_2.name,
+                    "old_keys": {
+                        str(key_4.id): {
+                            "key_name": key_4.name,
+                            "created_at": key_4.created_at,
+                            "last_used": key_4.last_used(),
+                        },
+                    },
+                }
+            },
+        },
+    }

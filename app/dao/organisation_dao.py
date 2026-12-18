@@ -4,23 +4,25 @@ from sqlalchemy.orm import Session, scoped_session
 from sqlalchemy.sql.expression import func
 
 from app import db
-from app.constants import CAN_ASK_TO_JOIN_SERVICE, NHS_ORGANISATION_TYPES
+from app.constants import CAN_ASK_TO_JOIN_SERVICE, MANAGE_API_KEYS, NHS_ORGANISATION_TYPES
 from app.dao.annual_billing_dao import set_default_free_allowance_for_service
 from app.dao.dao_utils import VersionOptions, autocommit, version_class
 from app.dao.email_branding_dao import dao_get_email_branding_by_id
 from app.dao.letter_branding_dao import dao_get_letter_branding_by_id
 from app.dao.organisation_user_permissions_dao import organisation_user_permissions_dao
 from app.models import (
+    ApiKey,
     Domain,
     EmailBranding,
     LetterBranding,
     Organisation,
     OrganisationPermission,
     OrganisationUserPermissions,
+    Permission,
     Service,
     User,
 )
-from app.utils import escape_special_characters, get_archived_db_column_value, retryable_query
+from app.utils import escape_special_characters, get_archived_db_column_value, midnight_n_days_ago, retryable_query
 
 
 def dao_get_organisations():
@@ -316,3 +318,24 @@ def dao_get_all_organisations_with_specific_letter_branding_in_their_pool(letter
         )
         .all()
     )
+
+
+def dao_get_data_for_users_who_manage_old_api_keys_for_organisation(organisation_id):
+    users_with_old_keys = (
+        db.session.query(
+            Service,
+            User,
+            ApiKey,
+        )
+        .join(Permission, Permission.service_id == Service.id)
+        .join(User, Permission.user_id == User.id)
+        .join(ApiKey, ApiKey.service_id == Service.id)
+        .filter(
+            Service.organisation_id == organisation_id,
+            Permission.permission == MANAGE_API_KEYS,
+            ApiKey.created_at < midnight_n_days_ago(number_of_days=365),
+        )
+        .all()
+    )
+
+    return users_with_old_keys
