@@ -1,6 +1,6 @@
 from flask import current_app
 from sqlalchemy import select
-from sqlalchemy.orm import Session, scoped_session
+from sqlalchemy.orm import Session, scoped_session, selectinload
 from sqlalchemy.sql.expression import func
 
 from app import db
@@ -24,7 +24,14 @@ from app.utils import escape_special_characters, get_archived_db_column_value, r
 
 
 def dao_get_organisations():
-    return Organisation.query.order_by(Organisation.active.desc(), Organisation.name.asc()).all()
+    return (
+        Organisation.query.options(
+            selectinload(Organisation.domains),
+            selectinload(Organisation.services).load_only(Service.active, Service.restricted, raiseload=True),
+        )
+        .order_by(Organisation.active.desc(), Organisation.name.asc())
+        .all()
+    )
 
 
 def dao_get_organisation_domains():
