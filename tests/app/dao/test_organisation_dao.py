@@ -49,7 +49,13 @@ def test_get_organisations_gets_all_organisations_alphabetically_with_active_org
     z_active_org = create_organisation(name="z_active_organisation")
     a_active_org = create_organisation(name="a_active_organisation")
 
-    organisations = dao_get_organisations()
+    with QueryRecorder() as query_recorder:
+        organisations = dao_get_organisations()
+
+    sql = query_recorder.queries[0].statement
+
+    assert "LEFT OUTER JOIN domain" in sql
+    assert "LEFT OUTER JOIN services" in sql
 
     assert len(organisations) == 5
     assert organisations[0] == a_active_org
