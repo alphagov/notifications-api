@@ -284,10 +284,10 @@ VERIFY_CODE_TYPES = [EMAIL_TYPE, SMS_TYPE]
 
 # Service callbacks
 class ServiceCallbackTypes(enum.StrEnum):
-    delivery_status = "delivery_status"
-    complaint = "complaint"
-    returned_letter = "returned_letter"
-    inbound_sms = "inbound_sms"
+    delivery_status = enum.auto()
+    complaint = enum.auto()
+    returned_letter = enum.auto()
+    inbound_sms = enum.auto()
 
 
 # Branding values

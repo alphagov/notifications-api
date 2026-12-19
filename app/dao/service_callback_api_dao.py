@@ -38,19 +38,19 @@ def get_service_callback_api_by_callback_type(service_id, callback_type):
 
 def get_delivery_status_callback_api_for_service(service_id):
     return ServiceCallbackApi.query.filter_by(
-        service_id=service_id, callback_type=ServiceCallbackTypes.delivery_status.value
+        service_id=service_id, callback_type=ServiceCallbackTypes.delivery_status
     ).first()
 
 
 def get_returned_letter_callback_api_for_service(service_id):
     return ServiceCallbackApi.query.filter_by(
-        service_id=service_id, callback_type=ServiceCallbackTypes.returned_letter.value
+        service_id=service_id, callback_type=ServiceCallbackTypes.returned_letter
     ).first()
 
 
 def get_complaint_callback_api_for_service(service_id):
     return ServiceCallbackApi.query.filter_by(
-        service_id=service_id, callback_type=ServiceCallbackTypes.complaint.value
+        service_id=service_id, callback_type=ServiceCallbackTypes.complaint
     ).first()
 
 

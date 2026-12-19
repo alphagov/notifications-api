@@ -10,9 +10,9 @@ from tests.app.db import create_service_callback_api
 @pytest.mark.parametrize(
     "callback_type, path",
     [
-        (ServiceCallbackTypes.inbound_sms.value, "inbound-sms"),
-        (ServiceCallbackTypes.delivery_status.value, "delivery-status"),
-        (ServiceCallbackTypes.returned_letter.value, "returned-letter"),
+        (ServiceCallbackTypes.inbound_sms, "inbound-sms"),
+        (ServiceCallbackTypes.delivery_status, "delivery-status"),
+        (ServiceCallbackTypes.returned_letter, "returned-letter"),
     ],
 )
 def test_create_service_callback_api(admin_request, sample_service, callback_type, path):
@@ -38,9 +38,9 @@ def test_create_service_callback_api(admin_request, sample_service, callback_typ
 @pytest.mark.parametrize(
     "callback_type, path",
     [
-        (ServiceCallbackTypes.inbound_sms.value, "inbound-sms"),
-        (ServiceCallbackTypes.delivery_status.value, "delivery-status"),
-        (ServiceCallbackTypes.returned_letter.value, "returned-letter"),
+        (ServiceCallbackTypes.inbound_sms, "inbound-sms"),
+        (ServiceCallbackTypes.delivery_status, "delivery-status"),
+        (ServiceCallbackTypes.returned_letter, "returned-letter"),
     ],
 )
 def test_set_service_callback_api_raises_404_when_service_does_not_exist(admin_request, callback_type, path):
@@ -59,12 +59,12 @@ def test_set_service_callback_api_raises_404_when_service_does_not_exist(admin_r
 @pytest.mark.parametrize(
     "callback_type, path",
     [
-        (ServiceCallbackTypes.inbound_sms.value, "inbound-sms"),
+        (ServiceCallbackTypes.inbound_sms, "inbound-sms"),
         (
-            ServiceCallbackTypes.delivery_status.value,
+            ServiceCallbackTypes.delivery_status,
             "delivery-status",
         ),
-        (ServiceCallbackTypes.returned_letter.value, "returned-letter"),
+        (ServiceCallbackTypes.returned_letter, "returned-letter"),
     ],
 )
 def test_update_service_callback_api_updates_url(admin_request, sample_service, callback_type, path):
@@ -88,9 +88,9 @@ def test_update_service_callback_api_updates_url(admin_request, sample_service, 
 @pytest.mark.parametrize(
     "callback_type, path",
     [
-        (ServiceCallbackTypes.inbound_sms.value, "inbound-sms"),
-        (ServiceCallbackTypes.delivery_status.value, "delivery-status"),
-        (ServiceCallbackTypes.returned_letter.value, "returned-letter"),
+        (ServiceCallbackTypes.inbound_sms, "inbound-sms"),
+        (ServiceCallbackTypes.delivery_status, "delivery-status"),
+        (ServiceCallbackTypes.returned_letter, "returned-letter"),
     ],
 )
 def test_update_service_callback_api_updates_bearer_token(admin_request, sample_service, callback_type, path):
@@ -115,9 +115,9 @@ def test_update_service_callback_api_updates_bearer_token(admin_request, sample_
 @pytest.mark.parametrize(
     "callback_type, path",
     [
-        (ServiceCallbackTypes.inbound_sms.value, "inbound-sms"),
-        (ServiceCallbackTypes.delivery_status.value, "delivery-status"),
-        (ServiceCallbackTypes.returned_letter.value, "returned-letter"),
+        (ServiceCallbackTypes.inbound_sms, "inbound-sms"),
+        (ServiceCallbackTypes.delivery_status, "delivery-status"),
+        (ServiceCallbackTypes.returned_letter, "returned-letter"),
     ],
 )
 def test_fetch_service_callback_api(admin_request, sample_service, callback_type, path):
@@ -137,9 +137,9 @@ def test_fetch_service_callback_api(admin_request, sample_service, callback_type
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_delete_service_callback_api(admin_request, sample_service, callback_type):
@@ -157,9 +157,9 @@ def test_delete_service_callback_api(admin_request, sample_service, callback_typ
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_delete_service_callback_api_invalid_callback_id(admin_request, sample_service, callback_type):
