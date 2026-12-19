@@ -1,8 +1,10 @@
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
 from flask import current_app
-from sqlalchemy import and_, desc
+from flask_sqlalchemy import Pagination
+from sqlalchemy import Subquery, and_, desc
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased, scoped_session
 
@@ -21,19 +23,19 @@ from app.utils import midnight_n_days_ago, retryable_query
 
 
 @autocommit
-def dao_create_inbound_sms(inbound_sms):
+def dao_create_inbound_sms(inbound_sms: InboundSms) -> None:
     db.session.add(inbound_sms)
 
 
 @retryable_query()
 def dao_get_inbound_sms_for_service(
-    service_id,
-    user_number=None,
+    service_id: str | UUID,
+    user_number: str | None = None,
     *,
-    limit_days=None,
-    limit=None,
+    limit_days: int | None = None,
+    limit: int | None = None,
     session: Session | scoped_session = db.session,
-):
+) -> Sequence[InboundSms]:
     q = session.query(InboundSms).filter(InboundSms.service_id == service_id).order_by(InboundSms.created_at.desc())
 
     if limit_days is not None:
@@ -49,7 +51,9 @@ def dao_get_inbound_sms_for_service(
     return q.all()
 
 
-def dao_get_paginated_inbound_sms_for_service_for_public_api(service_id, older_than=None, page_size=None):
+def dao_get_paginated_inbound_sms_for_service_for_public_api(
+    service_id: str | UUID, older_than: str | UUID | None = None, page_size: int | None = None
+) -> Sequence[InboundSms]:
     if page_size is None:
         page_size = current_app.config["PAGE_SIZE"]
 
@@ -65,7 +69,9 @@ def dao_get_paginated_inbound_sms_for_service_for_public_api(service_id, older_t
 
 
 @retryable_query()
-def dao_count_inbound_sms_for_service(service_id, limit_days, session: Session | scoped_session = db.session):
+def dao_count_inbound_sms_for_service(
+    service_id: str | UUID, limit_days: int, session: Session | scoped_session = db.session
+) -> int:
     return (
         session.query(InboundSms)
         .filter(InboundSms.service_id == service_id, InboundSms.created_at >= midnight_n_days_ago(limit_days))
@@ -73,7 +79,7 @@ def dao_count_inbound_sms_for_service(service_id, limit_days, session: Session |
     )
 
 
-def _insert_inbound_sms_history(subquery, query_limit=10000):
+def _insert_inbound_sms_history(subquery: Subquery, query_limit: int = 10000) -> None:
     offset = 0
     inbound_sms_query = db.session.query(
         InboundSms.id,
@@ -97,7 +103,7 @@ def _insert_inbound_sms_history(subquery, query_limit=10000):
         offset += query_limit
 
 
-def _delete_inbound_sms(datetime_to_delete_from, query_filter):
+def _delete_inbound_sms(datetime_to_delete_from: datetime, query_filter: Sequence) -> int:
     query_limit = 10000
 
     subquery = (
@@ -120,7 +126,7 @@ def _delete_inbound_sms(datetime_to_delete_from, query_filter):
 
 
 @autocommit
-def delete_inbound_sms_older_than_retention():
+def delete_inbound_sms_older_than_retention() -> int:
     current_app.logger.info("Deleting inbound SMSs for services with flexible data retention")
 
     flexible_data_retention = (
@@ -169,11 +175,13 @@ def delete_inbound_sms_older_than_retention():
     return deleted
 
 
-def dao_get_inbound_sms_by_id(service_id, inbound_id):
+def dao_get_inbound_sms_by_id(service_id: str | UUID, inbound_id: str | UUID) -> InboundSms:
     return InboundSms.query.filter_by(id=inbound_id, service_id=service_id).one()
 
 
-def dao_get_paginated_most_recent_inbound_sms_by_user_number_for_service(service_id, page, limit_days):
+def dao_get_paginated_most_recent_inbound_sms_by_user_number_for_service(
+    service_id: str | UUID, page: int, limit_days: int
+) -> Pagination:
     """
     This query starts from inbound_sms and joins on to itself to find the most recent row for each user_number.
 
@@ -211,7 +219,7 @@ def dao_get_paginated_most_recent_inbound_sms_by_user_number_for_service(service
         .order_by(InboundSms.created_at.desc())
     )
 
-    return q.paginate(page=page, per_page=current_app.config["PAGE_SIZE"])
+    return q.paginate(page=page, per_page=current_app.config["PAGE_SIZE"])  # type:ignore[attr-defined]  # flask-sqlalchemy extension
 
 
 def dao_get_most_recent_inbound_usage_date(service_id: UUID, inbound: InboundNumber) -> datetime | None:
