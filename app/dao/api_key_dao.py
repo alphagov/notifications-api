@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_
@@ -11,14 +12,16 @@ from app.models import ApiKey, ApiKeyUsage
 
 @autocommit
 @version_class(ApiKey)
-def save_model_api_key(api_key):
-    api_key.secret = uuid.uuid4()
+def save_model_api_key(api_key: ApiKey) -> None:
+    api_key.secret = str(uuid.uuid4())
     db.session.add(api_key)
 
 
 @autocommit
 @version_class(ApiKey)
-def expire_api_key(service_id, api_key_id, created_by_id=None):
+def expire_api_key(
+    service_id: str | uuid.UUID, api_key_id: str | uuid.UUID, created_by_id: str | uuid.UUID | None = None
+) -> None:
     api_key = ApiKey.query.filter_by(id=api_key_id, service_id=service_id).one()
     api_key.expiry_date = datetime.utcnow()
     if created_by_id is not None:
@@ -26,7 +29,7 @@ def expire_api_key(service_id, api_key_id, created_by_id=None):
     db.session.add(api_key)
 
 
-def get_model_api_keys(service_id):
+def get_model_api_keys(service_id: str | uuid.UUID) -> Sequence[ApiKey]:
     seven_days_ago = datetime.utcnow() - timedelta(days=7)
     return ApiKey.query.filter(
         or_(ApiKey.expiry_date == None, func.date(ApiKey.expiry_date) > seven_days_ago),  # noqa
@@ -34,7 +37,7 @@ def get_model_api_keys(service_id):
     ).all()
 
 
-def get_unsigned_secrets(service_id):
+def get_unsigned_secrets(service_id: str | uuid.UUID) -> Sequence[str]:
     """
     This method can only be exposed to the Authentication of the api calls.
     """
@@ -43,7 +46,7 @@ def get_unsigned_secrets(service_id):
     return keys
 
 
-def get_unsigned_secret(key_id):
+def get_unsigned_secret(key_id: str | uuid.UUID) -> str:
     """
     This method can only be exposed to the Authentication of the api calls.
     """
@@ -52,7 +55,9 @@ def get_unsigned_secret(key_id):
 
 
 @autocommit
-def create_api_key_hourly_usage_record_dao(service_id, api_key_id, endpoint, usage_hour):
+def create_api_key_hourly_usage_record_dao(
+    service_id: str | uuid.UUID, api_key_id: str | uuid.UUID, endpoint: str, usage_hour: datetime
+) -> None:
     statement = (
         insert(ApiKeyUsage)
         .values(
