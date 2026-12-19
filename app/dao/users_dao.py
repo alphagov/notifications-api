@@ -1,6 +1,8 @@
 import uuid
+from collections.abc import Container, Sequence
 from datetime import date, datetime, timedelta
 from secrets import SystemRandom
+from typing import cast
 
 from flask import current_app
 from notifications_utils.user import GOVERNMENT_EMAIL_DOMAIN_NAMES, email_address_ends_with
@@ -26,29 +28,31 @@ from app.models import ApiKey, Organisation, Service, User, VerifyCode
 from app.utils import escape_special_characters, get_archived_db_column_value
 
 
-def _remove_values_for_keys_if_present(dict, keys):
+def _remove_values_for_keys_if_present(dict, keys) -> None:
     for key in keys:
         dict.pop(key, None)
 
 
-def create_secret_code():
+def create_secret_code() -> str:
     return "".join(get_non_repeating_random_digits(5))
 
 
-def get_non_repeating_random_digits(length):
-    output = [None] * length
+def get_non_repeating_random_digits(length: int) -> Sequence[str]:
+    output: list[str | None] = [None] * length
     for index in range(length):
         while output[index] in {None, output[index - 1]}:
             output[index] = str(SystemRandom().randrange(10))
-    return output
+    return cast(Sequence[str], output)
 
 
-def save_user_attribute(usr, update_dict=None):
+def save_user_attribute(usr: User, update_dict: dict | None = None) -> None:
     db.session.query(User).filter_by(id=usr.id).update(update_dict or {})
     db.session.commit()
 
 
-def save_model_user(user, update_dict=None, password=None, validated_email_access=False):
+def save_model_user(
+    user: User, update_dict: dict | None = None, password: str | None = None, validated_email_access: bool = False
+):
     if password:
         user.password = password
         user.password_changed_at = datetime.utcnow()
@@ -62,7 +66,7 @@ def save_model_user(user, update_dict=None, password=None, validated_email_acces
     db.session.commit()
 
 
-def create_user_code(user, code, code_type):
+def create_user_code(user: User, code: str, code_type: str) -> VerifyCode:
     verify_code = VerifyCode(code_type=code_type, expiry_datetime=datetime.utcnow() + timedelta(minutes=30), user=user)
     verify_code.code = code
     db.session.add(verify_code)
@@ -70,14 +74,14 @@ def create_user_code(user, code, code_type):
     return verify_code
 
 
-def get_user_code(user, code, code_type):
+def get_user_code(user: User, code: str, code_type: str) -> VerifyCode | None:
     # Get the most recent codes to try and reduce the
     # time searching for the correct code.
     codes = VerifyCode.query.filter_by(user=user, code_type=code_type).order_by(VerifyCode.created_at.desc())
     return next((x for x in codes if x.check_code(code)), None)
 
 
-def delete_codes_older_created_more_than_a_day_ago():
+def delete_codes_older_created_more_than_a_day_ago() -> int:
     deleted = (
         db.session.query(VerifyCode).filter(VerifyCode.created_at < datetime.utcnow() - timedelta(hours=24)).delete()
     )
@@ -85,14 +89,14 @@ def delete_codes_older_created_more_than_a_day_ago():
     return deleted
 
 
-def use_user_code(id):
+def use_user_code(id: str | uuid.UUID) -> None:
     verify_code = VerifyCode.query.get(id)
     verify_code.code_used = True
     db.session.add(verify_code)
     db.session.commit()
 
 
-def delete_user_and_all_associated_db_objects(user):
+def delete_user_and_all_associated_db_objects(user: User) -> None:
     # if the user has created api keys, we need to delete them. this will fail if the api key is still linked
     # to notifications in the database - if you encounter foreign key violations here you'll need to make sure
     # delete_service_and_all_associated_db_objects was run for the correct services that the user might have
@@ -108,45 +112,45 @@ def delete_user_and_all_associated_db_objects(user):
     db.session.commit()
 
 
-def delete_user_verify_codes(user):
+def delete_user_verify_codes(user: User) -> None:
     VerifyCode.query.filter_by(user=user).delete()
     db.session.commit()
 
 
-def count_user_verify_codes(user):
+def count_user_verify_codes(user: User) -> int:
     query = VerifyCode.query.filter(
         VerifyCode.user == user, VerifyCode.expiry_datetime > datetime.utcnow(), VerifyCode.code_used.is_(False)
     )
     return query.count()
 
 
-def get_user_by_id(user_id):
+def get_user_by_id(user_id: str | uuid.UUID) -> User:
     return User.query.filter_by(id=user_id).one()
 
 
-def get_user_by_email(email):
+def get_user_by_email(email: str) -> User:
     return User.query.filter(func.lower(User.email_address) == func.lower(email)).one()
 
 
-def get_users_by_partial_email(email):
+def get_users_by_partial_email(email: str) -> Sequence[User]:
     email = escape_special_characters(email)
     return User.query.filter(User.email_address.ilike(f"%{email}%")).all()
 
 
-def increment_failed_login_count(user):
+def increment_failed_login_count(user: User) -> None:
     user.failed_login_count += 1
     db.session.add(user)
     db.session.commit()
 
 
-def reset_failed_login_count(user):
+def reset_failed_login_count(user: User) -> None:
     if user.failed_login_count > 0:
         user.failed_login_count = 0
         db.session.add(user)
         db.session.commit()
 
 
-def update_user_password(user, password):
+def update_user_password(user: User, password: str) -> None:
     # reset failed login count - they've just reset their password so should be fine
     user.password = password
     user.password_changed_at = datetime.utcnow()
@@ -154,7 +158,7 @@ def update_user_password(user, password):
     db.session.commit()
 
 
-def get_user_and_accounts(user_id):
+def get_user_and_accounts(user_id: str | uuid.UUID) -> User:
     return (
         User.query.filter(User.id == user_id)
         .options(
@@ -170,7 +174,7 @@ def get_user_and_accounts(user_id):
 
 
 @autocommit
-def dao_archive_user(user):
+def dao_archive_user(user: User) -> None:
     if not user_can_be_archived(user):
         msg = "User cannot be removed from a service"
         raise InvalidRequest(msg, 400)
@@ -198,7 +202,7 @@ def dao_archive_user(user):
     db.session.add(user)
 
 
-def _count_gov_users_with_manage_settings(service):
+def _count_gov_users_with_manage_settings(service: Service) -> int:
     organisation_domains = dao_get_organisation_domains()
     active_government_users = [
         u for u in service.users if u.state == "active" and is_gov_user(u.email_address, organisation_domains)
@@ -207,11 +211,11 @@ def _count_gov_users_with_manage_settings(service):
     return sum(MANAGE_SETTINGS in u.get_permissions(service_id=service.id) for u in active_government_users)
 
 
-def _min_gov_users_with_manage_settings(service):
+def _min_gov_users_with_manage_settings(service: Service) -> int:
     return 1 if service.restricted and not service.has_active_go_live_request else 2
 
 
-def _can_remove_gov_user_with_manage_settings(service):
+def _can_remove_gov_user_with_manage_settings(service: Service) -> bool:
     """
     Returns False if removing a single user with a government email address and
     `manage_settings` permission would leave the service with too few such users.
@@ -219,7 +223,7 @@ def _can_remove_gov_user_with_manage_settings(service):
     return _count_gov_users_with_manage_settings(service) - 1 >= _min_gov_users_with_manage_settings(service)
 
 
-def users_permissions_can_be_changed(user, service, new_permissions):
+def users_permissions_can_be_changed(user: User, service: Service, new_permissions: Container[str]) -> bool:
     current_permissions = user.get_permissions(service_id=service.id)
 
     had_permission = MANAGE_SETTINGS in current_permissions
@@ -236,7 +240,9 @@ def users_permissions_can_be_changed(user, service, new_permissions):
     return _can_remove_gov_user_with_manage_settings(service)
 
 
-def user_can_be_removed_from_service(user, service, organisation_domains=None):
+def user_can_be_removed_from_service(
+    user: User, service: Service, organisation_domains: Sequence[str] | None = None
+) -> bool:
     if not organisation_domains:
         organisation_domains = dao_get_organisation_domains()
     active_users = [u for u in service.users if u.state == "active"]
@@ -256,7 +262,7 @@ def user_can_be_removed_from_service(user, service, organisation_domains=None):
     return _can_remove_gov_user_with_manage_settings(service)
 
 
-def user_can_be_archived(user):
+def user_can_be_archived(user: User) -> bool:
     organisation_domains = dao_get_organisation_domains()
     return all(
         user_can_be_removed_from_service(user, service, organisation_domains)
@@ -307,19 +313,19 @@ def get_users_list(
     return User.query.filter(*filters).all()
 
 
-def unsubscribe_user_from_notify_services(service_id, email_address):
+def unsubscribe_user_from_notify_services(service_id: str | uuid.UUID, email_address: str) -> bool | None:
     try:
         attribute_to_update = {
             NOTIFY_RESEARCH_SERVICE_ID: "take_part_in_research",
             NOTIFY_FEATURES_AND_IMPROVEMENTS_SERVICE_ID: "receives_new_features_email",
         }[str(service_id)]
     except KeyError:
-        return
+        return None
 
     try:
         user = get_user_by_email(email_address)
     except NoResultFound:
-        return
+        return None
 
     setattr(user, attribute_to_update, False)
     db.session.add(user)
@@ -330,7 +336,7 @@ def unsubscribe_user_from_notify_services(service_id, email_address):
     return True
 
 
-def is_gov_user(email_address, organisation_domains):
+def is_gov_user(email_address: str, organisation_domains: Sequence[str]) -> bool:
     return email_address_ends_with(email_address, GOVERNMENT_EMAIL_DOMAIN_NAMES) or email_address_ends_with(
         email_address, organisation_domains
     )

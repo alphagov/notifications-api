@@ -176,8 +176,15 @@ class User(db.Model):
     )
 
     @property
-    def password(self):
+    def password(self) -> str:
         raise AttributeError("Password not readable")
+
+    @password.setter
+    def password(self, password: str) -> None:
+        self._password = hashpw(password)
+
+    def check_password(self, password):
+        return check_hash(password, self._password)
 
     @property
     def can_use_webauthn(self):
@@ -188,13 +195,6 @@ class User(db.Model):
             return True
 
         return any(str(service.id) == current_app.config["NOTIFY_SERVICE_ID"] for service in self.services)
-
-    @password.setter
-    def password(self, password):
-        self._password = hashpw(password)
-
-    def check_password(self, password):
-        return check_hash(password, self._password)
 
     def get_permissions(self, service_id=None):
         from app.dao.permissions_dao import permission_dao
