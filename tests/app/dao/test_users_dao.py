@@ -19,6 +19,7 @@ from app.dao.services_dao import dao_add_user_to_service
 from app.dao.users_dao import (
     count_user_verify_codes,
     create_secret_code,
+    create_user_code,
     dao_archive_user,
     delete_codes_older_created_more_than_a_day_ago,
     delete_user_and_all_associated_db_objects,
@@ -185,6 +186,40 @@ def test_update_user_password(notify_api, notify_db_session, sample_user):
     update_user_password(sample_user, password)
     assert sample_user.check_password(password)
     assert sample_user.password_changed_at == datetime.utcnow()
+
+
+def test_update_user_password_expires_active_verify_codes(sample_user):
+    create_user_code(sample_user, "11111", "sms")
+    create_user_code(sample_user, "22222", "email")
+
+    # Before updating the password, there should be 2 active verify codes for the user
+    assert count_user_verify_codes(sample_user) == 2
+
+    update_user_password(sample_user, "newpassword")
+
+    # After updating the password, all active verify codes for the user should be expired
+    assert count_user_verify_codes(sample_user) == 0
+
+
+@freeze_time("2020-01-24T12:00:00")
+def test_update_user_password_expires_existing_active_codes_without_changing_expired_codes(sample_user):
+    password_reset_at = datetime.utcnow()  # The time is frozen at 2020-01-24T12:00:00
+    expired_verify_code_expiry = password_reset_at - timedelta(minutes=1)
+
+    # Create an expired verify code
+    make_verify_code(sample_user, expiry_age=timedelta(minutes=1))
+    expired_verify_code = VerifyCode.query.one()
+    active_verify_codes = [
+        create_user_code(sample_user, "11111", "sms"),
+        create_user_code(sample_user, "22222", "email"),
+    ]
+
+    # Update the user's password, which should expire all active verify codes
+    update_user_password(sample_user, "newpassword")
+    db.session.refresh(expired_verify_code)
+
+    assert expired_verify_code.expiry_datetime == expired_verify_code_expiry
+    assert all(verify_code.expiry_datetime == password_reset_at for verify_code in active_verify_codes)
 
 
 def test_count_user_verify_codes(sample_user):

@@ -147,11 +147,23 @@ def reset_failed_login_count(user):
 
 
 def update_user_password(user, password):
-    # reset failed login count - they've just reset their password so should be fine
     user.password = password
     user.password_changed_at = datetime.utcnow()
     db.session.add(user)
+
+    # expire any active verify codes for the user, since they've just changed their password
+    _expire_active_verify_codes(user)
+
     db.session.commit()
+
+
+def _expire_active_verify_codes(user):
+    now = datetime.utcnow()
+    VerifyCode.query.filter(
+        VerifyCode.user_id == user.id,
+        VerifyCode.code_used.is_(False),
+        VerifyCode.expiry_datetime > now,
+    ).update({"expiry_datetime": now}, synchronize_session=False)
 
 
 def get_user_and_accounts(user_id):
