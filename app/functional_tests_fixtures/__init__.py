@@ -17,6 +17,7 @@ from app.constants import (
     SEND_LETTERS,
     SEND_TEXTS,
     VIEW_ACTIVITY,
+    ServiceCallbackTypes,
 )
 from app.dao.annual_billing_dao import (
     set_default_free_allowance_for_service,
@@ -1000,7 +1001,7 @@ def _create_service_sms_senders(service_id, sms_sender, is_default, inbound_numb
 
 
 def _create_service_inbound_api(service_id, user_id):
-    inbound_api = get_service_callback_api_by_callback_type(service_id, "inbound_sms")
+    inbound_api = get_service_callback_api_by_callback_type(service_id, ServiceCallbackTypes.inbound_sms)
 
     if inbound_api is None:
         inbound_api = ServiceCallbackApi(
