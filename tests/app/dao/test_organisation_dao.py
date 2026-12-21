@@ -49,7 +49,27 @@ def test_get_organisations_gets_all_organisations_alphabetically_with_active_org
     z_active_org = create_organisation(name="z_active_organisation")
     a_active_org = create_organisation(name="a_active_organisation")
 
-    organisations = dao_get_organisations()
+    with QueryRecorder() as query_recorder:
+        organisations = dao_get_organisations()
+
+    for index, start_of_statement in enumerate(
+        (
+            # Get the organisations
+            "SELECT organisation.id",
+            # Separate query to get all the services (faster than a JOIN)
+            (
+                "SELECT "
+                # Only the columns we care about
+                "services.organisation_id AS services_organisation_id, "
+                "services.id AS services_id, services.active AS services_active, "
+                "services.restricted AS services_restricted "
+                "\nFROM services"
+            ),
+            # Separate query to get all the domains (faster than a JOIN)
+            "SELECT domain.organisation_id AS domain_organisation_id, domain.domain AS domain_domain \nFROM domain",
+        )
+    ):
+        assert query_recorder.queries[index].statement.startswith(start_of_statement)
 
     assert len(organisations) == 5
     assert organisations[0] == a_active_org
