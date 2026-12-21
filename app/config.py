@@ -299,6 +299,7 @@ class Config:
             "region": AWS_REGION,
             "queue_name_prefix": NOTIFICATION_QUEUE_PREFIX,
             "is_secure": True,
+            "wait_time_seconds": float(os.getenv("CELERYD_SQS_WAIT_TIME_SECONDS", 10)),
             "predefined_queues": QueueNames.predefined_queues(
                 NOTIFICATION_QUEUE_PREFIX,
                 AWS_REGION,
