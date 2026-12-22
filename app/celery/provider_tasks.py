@@ -35,7 +35,12 @@ from app.letters.utils import LetterPDFNotFound, find_letter_pdf_in_s3
 
 
 @notify_celery.task(
-    bind=True, name="deliver_sms", max_retries=48, default_retry_delay=300, early_log_level=logging.DEBUG
+    bind=True,
+    name="deliver_sms",
+    max_retries=48,
+    retry_backoff=20,
+    retry_backoff_max=300,
+    early_log_level=logging.DEBUG,
 )
 def deliver_sms(self, notification_id):
     try:
@@ -65,7 +70,7 @@ def deliver_sms(self, notification_id):
             if self.request.retries == 0:
                 self.retry(queue=QueueNames.RETRY, countdown=0)
             else:
-                self.retry(queue=QueueNames.RETRY)
+                self.retry_with_backoff(queue=QueueNames.RETRY)
         except self.MaxRetriesExceededError as e:
             message = (
                 f"RETRY FAILED: Max retries reached. The task send_sms_to_provider failed for "
@@ -76,7 +81,12 @@ def deliver_sms(self, notification_id):
 
 
 @notify_celery.task(
-    bind=True, name="deliver_email", max_retries=48, default_retry_delay=300, early_log_level=logging.DEBUG
+    bind=True,
+    name="deliver_email",
+    max_retries=48,
+    retry_backoff=20,
+    retry_backoff_max=300,
+    early_log_level=logging.DEBUG,
 )
 def deliver_email(self, notification_id):
     try:
@@ -105,7 +115,7 @@ def deliver_email(self, notification_id):
                     "RETRY: Email notification %s failed", notification_id, extra={"notification_id": notification_id}
                 )
 
-            self.retry(queue=QueueNames.RETRY)
+            self.retry_with_backoff(queue=QueueNames.RETRY)
         except self.MaxRetriesExceededError as e:
             message = (
                 "RETRY FAILED: Max retries reached. "
