@@ -27,7 +27,7 @@ memo_resetters.append(lambda: get_requests_session.clear())
 requests_session = LocalProxy(get_requests_session)
 
 
-@notify_celery.task(bind=True, name="send-returned-letter", max_retries=5, default_retry_delay=300)
+@notify_celery.task(bind=True, name="send-returned-letter", max_retries=5, retry_backoff=60, retry_backoff_max=300)
 def send_returned_letter_to_service(self, encoded_returned_letter):
     returned_letter = signing.decode(encoded_returned_letter)
 
@@ -55,7 +55,12 @@ def send_returned_letter_to_service(self, encoded_returned_letter):
 
 
 @notify_celery.task(
-    bind=True, name="send-delivery-status", max_retries=5, default_retry_delay=300, early_log_level=logging.DEBUG
+    bind=True,
+    name="send-delivery-status",
+    max_retries=5,
+    retry_backoff=60,
+    retry_backoff_max=300,
+    early_log_level=logging.DEBUG,
 )
 def send_delivery_status_to_service(
     self, notification_id, encoded_status_update, *, receipt_iso_timestamp: str | None = None
@@ -96,7 +101,7 @@ def send_delivery_status_to_service(
             )
 
 
-@notify_celery.task(bind=True, name="send-complaint", max_retries=5, default_retry_delay=300)
+@notify_celery.task(bind=True, name="send-complaint", max_retries=5, retry_backoff=60, retry_backoff_max=300)
 def send_complaint_to_service(self, complaint_data):
     complaint = signing.decode(complaint_data)
 
@@ -118,7 +123,7 @@ def send_complaint_to_service(self, complaint_data):
     )
 
 
-@notify_celery.task(bind=True, name="send-inbound-sms", max_retries=5, default_retry_delay=300)
+@notify_celery.task(bind=True, name="send-inbound-sms", max_retries=5, retry_backoff=60, retry_backoff_max=300)
 def send_inbound_sms_to_service(self, inbound_sms_id, service_id):
     inbound_api = get_service_callback_api_by_callback_type(service_id, str(ServiceCallbackTypes.inbound_sms))
 
@@ -187,7 +192,7 @@ def _send_data_to_service_callback_api(self, data, service_callback_url, token, 
         )
         if not isinstance(e, requests.HTTPError) or e.response.status_code >= 500 or e.response.status_code == 429:
             try:
-                self.retry(queue=QueueNames.CALLBACKS_RETRY)
+                self.retry_with_backoff(queue=QueueNames.CALLBACKS_RETRY)
             except self.MaxRetriesExceededError as e:
                 current_app.logger.warning(
                     "Retry: %s has retried the max num of times for callback url %s and id: %s",
