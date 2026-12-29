@@ -1012,13 +1012,13 @@ class ApiKey(db.Model, Versioned):
     )
 
     @property
-    def secret(self):
+    def secret(self) -> str | None:
         if self._secret:
             return signing.decode(self._secret)
         return None
 
     @secret.setter
-    def secret(self, secret):
+    def secret(self, secret: str | None) -> None:
         if secret:
             self._secret = signing.encode(str(secret))
 
