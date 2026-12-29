@@ -41,7 +41,12 @@ def create_service_callback_api(service_id):
 def update_service_callback_api(callback_api_id, service_id):
     data = request.get_json()
     validate(data, update_service_callback_api_schema)
-    callback_type = data["callback_type"]
+
+    try:
+        callback_type = ServiceCallbackTypes(data.get("callback_type"))
+    except (TypeError, ValueError) as e:
+        raise InvalidRequest("Unknown callback type", status_code=400) from e
+
     to_update = get_service_callback_api(callback_api_id, service_id, callback_type)
     reset_service_callback_api(
         to_update,
@@ -54,21 +59,29 @@ def update_service_callback_api(callback_api_id, service_id):
 
 @service_callback_blueprint.route("/callback-api/<uuid:callback_api_id>", methods=["GET"])
 def fetch_service_callback_api(callback_api_id, service_id):
-    callback_type = request.args.get("callback_type")
+    try:
+        callback_type = ServiceCallbackTypes(request.args.get("callback_type"))
+    except (TypeError, ValueError) as e:
+        raise InvalidRequest("Unknown callback type", status_code=400) from e
+
     callback_api = get_service_callback_api(callback_api_id, service_id, callback_type)
     return jsonify(data=callback_api.serialize()), 200
 
 
 SERVICE_CALLBACK_ERROR_MESSAGES = {
-    ServiceCallbackTypes.inbound_sms.value: "Service inbound API not found",
-    ServiceCallbackTypes.delivery_status.value: "Service delivery receipt API not found",
-    ServiceCallbackTypes.returned_letter.value: "Service returned letter API not found",
+    ServiceCallbackTypes.inbound_sms: "Service inbound API not found",
+    ServiceCallbackTypes.delivery_status: "Service delivery receipt API not found",
+    ServiceCallbackTypes.returned_letter: "Service returned letter API not found",
 }
 
 
 @service_callback_blueprint.route("/callback-api/<uuid:callback_api_id>", methods=["DELETE"])
 def remove_service_callback_api(callback_api_id, service_id):
-    callback_type = request.args.get("callback_type")
+    try:
+        callback_type = ServiceCallbackTypes(request.args.get("callback_type"))
+    except (TypeError, ValueError) as e:
+        raise InvalidRequest("Unknown callback type", status_code=400) from e
+
     callback_api = get_service_callback_api(callback_api_id, service_id, callback_type)
     if not callback_api:
         error = SERVICE_CALLBACK_ERROR_MESSAGES[callback_type]

@@ -166,7 +166,7 @@ def test_service_schema_only_returns_both_delivery_status_and_returned_letter_ca
         url="https://some_service/complaint_callback_endpoint",
         bearer_token="complaint_unique_string",
         updated_by_id=sample_service.users[0].id,
-        callback_type=ServiceCallbackTypes.complaint.value,
+        callback_type=ServiceCallbackTypes.complaint,
     )
     save_service_callback_api(service_complaint_callback_api)
 
@@ -175,7 +175,7 @@ def test_service_schema_only_returns_both_delivery_status_and_returned_letter_ca
         url="https://some_service/returned_letter_callback_endpoint",
         bearer_token="complaint_unique_string",
         updated_by_id=sample_service.users[0].id,
-        callback_type=ServiceCallbackTypes.returned_letter.value,
+        callback_type=ServiceCallbackTypes.returned_letter,
     )
     save_service_callback_api(service_returned_letter_callback_api)
 

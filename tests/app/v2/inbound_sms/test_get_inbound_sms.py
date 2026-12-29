@@ -53,7 +53,7 @@ def test_get_inbound_sms_returns_200_when_service_has_callbacks(api_client_reque
     create_service_callback_api(
         service=sample_service,
         url="https://inbound.example.com",
-        callback_type=ServiceCallbackTypes.inbound_sms.value,
+        callback_type=ServiceCallbackTypes.inbound_sms,
     )
     create_service_callback_api(
         callback_type="delivery_status",

@@ -120,7 +120,7 @@ def send_complaint_to_service(self, complaint_data):
 
 @notify_celery.task(bind=True, name="send-inbound-sms", max_retries=5, default_retry_delay=300)
 def send_inbound_sms_to_service(self, inbound_sms_id, service_id):
-    inbound_api = get_service_callback_api_by_callback_type(service_id, str(ServiceCallbackTypes.inbound_sms))
+    inbound_api = get_service_callback_api_by_callback_type(service_id, ServiceCallbackTypes.inbound_sms)
 
     if not inbound_api:
         # No API data has been set for this service

@@ -233,7 +233,7 @@ def test_send_complaint_to_service_sends_callback_to_service(notify_db_session, 
 def test_send_inbound_sms_to_service_sends_callback_to_service(notify_api, sample_service, callback_successful, mocker):
     with freeze_time("2017-06-20T12:34:56"):
         create_service_callback_api(
-            callback_type=ServiceCallbackTypes.inbound_sms.value,
+            callback_type=ServiceCallbackTypes.inbound_sms,
             service=sample_service,
             url="https://some.service.gov.uk/",
             bearer_token="something_unique",
@@ -283,7 +283,7 @@ def test_send_inbound_sms_to_service_sends_callback_to_service(notify_api, sampl
 def test_send_inbound_sms_to_service_does_not_send_callback_when_inbound_sms_does_not_exist(
     notify_api, sample_service, mocker
 ):
-    create_service_callback_api(service=sample_service, callback_type=ServiceCallbackTypes.inbound_sms.value)
+    create_service_callback_api(service=sample_service, callback_type=ServiceCallbackTypes.inbound_sms)
     send_callback_mock = mocker.patch("app.celery.service_callback_tasks._send_data_to_service_callback_api")
     service_callback_forward_duration_record_mock = mocker.patch.object(_service_callback_forward_duration, "record")
 

@@ -19,9 +19,9 @@ from tests.app.db import create_service_callback_api
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_save_service_callback_api(sample_service, callback_type):
@@ -60,9 +60,9 @@ def test_save_service_callback_api(sample_service, callback_type):
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_save_service_callback_api_fails_if_service_does_not_exist(notify_db_session, callback_type):
@@ -81,9 +81,9 @@ def test_save_service_callback_api_fails_if_service_does_not_exist(notify_db_ses
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_update_service_callback_api_unique_constraint(sample_service, callback_type):
@@ -109,9 +109,9 @@ def test_update_service_callback_api_unique_constraint(sample_service, callback_
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_update_service_callback_can_add_two_api_of_different_types(sample_service, callback_type):
@@ -140,9 +140,9 @@ def test_update_service_callback_can_add_two_api_of_different_types(sample_servi
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_update_service_callback_api(sample_service, callback_type):
@@ -193,9 +193,9 @@ def test_update_service_callback_api(sample_service, callback_type):
 @pytest.mark.parametrize(
     "callback_type",
     [
-        ServiceCallbackTypes.inbound_sms.value,
-        ServiceCallbackTypes.delivery_status.value,
-        ServiceCallbackTypes.returned_letter.value,
+        ServiceCallbackTypes.inbound_sms,
+        ServiceCallbackTypes.delivery_status,
+        ServiceCallbackTypes.returned_letter,
     ],
 )
 def test_get_service_callback_api(sample_service, callback_type):
@@ -213,7 +213,7 @@ def test_get_service_callback_api(sample_service, callback_type):
         url="https://some_service/complaint_callback_endpoint",
         bearer_token="complaint_unique_string",
         updated_by_id=sample_service.users[0].id,
-        callback_type=ServiceCallbackTypes.complaint.value,
+        callback_type=ServiceCallbackTypes.complaint,
     )
     save_service_callback_api(service_complaint_callback_api)
 
@@ -227,7 +227,7 @@ def test_get_service_callback_api(sample_service, callback_type):
     assert callback_api.updated_at is None
 
     complaint_callback_api = get_service_callback_api(
-        service_complaint_callback_api.id, sample_service.id, ServiceCallbackTypes.complaint.value
+        service_complaint_callback_api.id, sample_service.id, ServiceCallbackTypes.complaint
     )
     assert complaint_callback_api.id is not None
     assert complaint_callback_api.service_id == sample_service.id
