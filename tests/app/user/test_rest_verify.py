@@ -34,6 +34,27 @@ def test_user_verify_sms_code(client, sample_sms_code):
     assert sample_sms_code.user.current_session_id is not None
 
 
+def test_user_verify_code_rejected_after_password_reset(admin_request, sample_sms_code):
+    user_id = sample_sms_code.user.id
+
+    # Reset the user's password before verifying the code
+    admin_request.post(
+        "user.update_password",
+        user_id=user_id,
+        _data={"_password": "a-new-password-1234"},
+    )
+
+    # Attempt to verify the code after the password has been reset
+    resp = admin_request.post(
+        "user.verify_user_code",
+        user_id=user_id,
+        _data={"code_type": sample_sms_code.code_type, "code": sample_sms_code.txt_code},
+        _expected_status=400,
+    )
+    assert resp["message"] == "Code has expired"
+    assert not VerifyCode.query.first().code_used
+
+
 def test_user_verify_code_missing_code(client, sample_sms_code):
     assert not VerifyCode.query.first().code_used
     data = json.dumps({"code_type": sample_sms_code.code_type})
