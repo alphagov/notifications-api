@@ -317,3 +317,14 @@ def try_download_template_email_file_from_s3(service_id, template_email_file_id)
         )
 
         raise e
+
+
+def UUID_(*args, **kwargs) -> UUID:
+    """
+    A substitute for the UUID constructor that will pass through a value that is already a UUID.
+    Upstream refuses to implement this: https://github.com/python/cpython/issues/76293
+    """
+    if len(args) == 1 and isinstance(args[0], UUID) and not kwargs:
+        return args[0]
+
+    return UUID(*args, **kwargs)

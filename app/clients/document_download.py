@@ -3,6 +3,8 @@ from flask import current_app, request
 from flask.ctx import has_request_context
 from notifications_utils.json import RelaxedContainerJSONEncoder as RCJSONEncoder
 
+from app.utils import UUID_
+
 
 class DocumentDownloadError(Exception):
     def __init__(self, message, status_code):
@@ -29,14 +31,14 @@ class DocumentDownloadClient:
         """
         This is the URL displayed in the API response for emails sent to a simulated email address.
         """
-        return f"{self.api_host_external}/services/{service_id}/documents"
+        return f"{self.api_host_external}/services/{UUID_(service_id)}/documents"
 
     def _get_upload_url(self, service_id):
         """
         When uploading a document we use the internal route to document-download-api. This internal URL
         can only be accessed from other apps, so should not be displayed to users.
         """
-        return f"{self.api_host_internal}/services/{service_id}/documents"
+        return f"{self.api_host_internal}/services/{UUID_(service_id)}/documents"
 
     def upload_document(
         self,
