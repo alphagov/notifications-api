@@ -294,7 +294,7 @@ def retryable_query[**A, R](
 
 
 def try_download_template_email_file_from_s3(service_id, template_email_file_id):
-    file_path = f"{service_id}/{template_email_file_id}"
+    file_path = f"{UUID_(service_id)}/{UUID_(template_email_file_id)}"
     try:
         file = base64.b64encode(
             utils_s3download(
