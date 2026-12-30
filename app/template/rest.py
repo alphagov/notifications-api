@@ -281,7 +281,7 @@ def preview_letter_template_by_notification_id(service_id, notification_id, file
 
         if content_outside_printable_area and (file_type == "pdf" or page_is_in_invalid_pages):
             path = f"/precompiled/overlay.{file_type}"
-            query_string = f"?page_number={page_number}" if file_type == "png" else ""
+            query_string = f"?page_number={int(page_number)}" if file_type == "png" else ""
             content = pdf_file
         elif file_type == "png":
             query_string = "?hide_notify=true" if page_number == "1" else ""
@@ -330,7 +330,7 @@ def preview_letter_template_by_notification_id(service_id, notification_id, file
         }
 
         url = "{}/preview.{}{}".format(
-            current_app.config["TEMPLATE_PREVIEW_API_HOST"], file_type, f"?page={page}" if page else ""
+            current_app.config["TEMPLATE_PREVIEW_API_HOST"], file_type, f"?page={int(page)}" if page else ""
         )
         response_content = _get_png_preview_or_overlaid_pdf(url, data, notification.id, json=True)
 
